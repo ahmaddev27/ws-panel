@@ -1,39 +1,50 @@
-# هاند أوف: الـ Workspace على سيرفرك
+# Handoff: the Workspace on your server
 
-## شو معك
+> This is the handoff that came with version 2.0, translated from Arabic. Two things have changed since it was written: the
+> source that it calls `ws-source.zip` is this repository, and the ready file `ws.py` is on the
+> [Releases page](https://github.com/ahmaddev27/ws-panel/releases). The Arabic original is in the history of this file
+> (commit `a68ee91`).
 
-| الملف | شو هو |
+## What you have
+
+| File | What it is |
 |---|---|
-| `ws.py` | الأداة كلها بملف واحد. هاد بس اللي بينرفع على السيرفر |
-| `ws-source.zip` | الكود الكامل، عشان تكمّل تطوير عليها |
-| `HANDOFF.md` | هالملف |
+| `ws.py` | The whole tool in one file. This is the only file that you upload to the server |
+| `ws-source.zip` | The full code, so that you can keep developing the tool |
+| `HANDOFF.md` | This file |
 
-## 1. قبل التركيب
+## 1. Before you install
 
-- **نسخة احتياطية:** خذ snapshot للسيرفر من لوحة الشركة، ونسخة من الداتا بيس. الأداة ما بتلمسهم، بس هيك بتشتغل وإنت مرتاح.
-- **النظام:** ‏Ubuntu 20.04 أو أحدث، أو Debian 11 أو أحدث.
-- **الذاكرة:** ‏Claude Code بيطلب رسمياً 4 جيجا. شوف الفاضي عندك بأمر `free -h`، عمود `available`. كل مشروع مفتوح بياخذ تقريباً 200 ميجا وهو مرتاح، وأكثر وهو بيشتغل. المتصفح المشترك تقريباً 500، وبيسكّر لحاله إذا ما استخدمته نص ساعة.
-- إذا الفاضي أقل من 1.5 جيجا، لا تركّبها على سيرفر الموقع. حطها على VPS ثاني صغير، وخلّي Claude يفوت منه على سيرفر الموقع بـ ssh لما بدك.
+- **Backup:** Take a snapshot of the server from the hosting company's control panel, and a copy of the database. The tool does
+  not touch them, but this way you work without worry.
+- **System:** Ubuntu 20.04 or newer, or Debian 11 or newer.
+- **Memory:** Claude Code officially asks for 4 GB. See how much is free on your server with the command `free -h`, in the
+  column `available`. Each open project takes about 200 MB when it is idle, and more when it is working. The shared browser
+  takes about 500, and it closes by itself if you do not use it for half an hour.
+- If less than 1.5 GB is free, do not install the tool on the site's server. Put it on a second, small VPS, and let Claude go
+  from there into the site's server over ssh when you want.
 
-## 2. ارفع الملف
+## 2. Upload the file
 
-**من الهاتف:** افتح تطبيق SSH فيه SFTP (مثل Termius)، فوت على السيرفر، وارفع `ws.py` على مجلد المستخدم تبعك.
+**From the phone:** Open an SSH app that has SFTP (for example Termius), connect to the server, and upload `ws.py` to your
+user's home folder.
 
-إذا التطبيق طلب اشتراك للـ SFTP، في طريقة ثانية من المتصفح: اعمل ريبو public مؤقت على GitHub، ارفع فيه `ws.py` (ما فيه أي أسرار)، اسحبه على السيرفر بهالسطر، وبعدها احذف الريبو:
+If the app asks for a subscription for SFTP, there is another way, from the browser: create a temporary public repo on GitHub,
+upload `ws.py` to it (the file holds no secrets), download it to the server with this line, and then delete the repo:
 
 ```bash
 curl -LO https://raw.githubusercontent.com/USER/REPO/main/ws.py
 ```
 
-**من كمبيوتر:**
+**From a computer:**
 
 ```bash
 scp ws.py USER@SERVER:~
 ```
 
-## 3. ركّبها
+## 3. Install it
 
-فوت على السيرفر بـ ssh، وشغّل هالأسطر من المجلد اللي فيه الملف:
+Connect to the server over ssh, and run these lines from the folder that holds the file:
 
 ```bash
 sudo adduser dev
@@ -43,89 +54,101 @@ su - dev
 python3 ws.py setup
 ```
 
-إذا كنت داخل root وطلعلك إنه `sudo` مش موجود، نزّله أول: `apt install sudo`
+If you are signed in as root and you see that `sudo` is not found, install it first: `apt install sudo`
 
-ليش مستخدم جديد اسمه `dev`؟ عشان ملفات موقعك تضل لمستخدمها، ولأنه أي أمر `sudo` بده كلمة سر، و Claude ما بيعرفها. اختار كلمة سر قوية، ولا تكتبها لـ Claude بالمحادثة.
+Why a new user named `dev`? So that the files of your site stay with their own user, and because every `sudo` command needs a
+password, and Claude does not know it. Choose a strong password, and do not write it to Claude in the conversation.
 
-السيتب بيسألك بالترتيب:
+The setup asks you, in this order:
 
-1. ينزّل الناقص؟ (`tmux` و `git` و `gh`) اكتب `y`. إذا في حزمة موجودة عندك رح تتغيّر، بيوقف وبيسألك.
-2. ينزّل Claude Code؟ `y`
-3. كلمة سر اللوحة. خليها طويلة، وغير كلمة سر السيرفر.
-4. يرجع يشتغل لحاله بعد الريستارت؟ `y`
-5. عنوان اللوحة، وهاد الخطوة الجاي.
+1. Install the missing packages (`tmux`, `git` and `gh`) with apt now? Type `y`. If a package that you already have would
+   change, the setup stops and asks you.
+2. Install Claude Code with Anthropic's installer now? `y`
+3. Choose a password for the web panel. Make it long, and different from the password of the server.
+4. Start everything by itself after a reboot, and check on it every 5 minutes? `y`
+5. What address should it have? This is the next step.
 
-## 4. الدومين
+## 4. The domain
 
-لما يسألك `Address:` اكتب اسم جديد تحت دومينك، مثل `panel.example.com`. بيطلعلك سطر واحد بتضيفه من المكان اللي شاري منه الدومين:
+When the setup asks you `Address:`, write a new name under your domain, for example `panel.example.com`. It shows you one
+record, which you add at the place where you bought the domain:
 
 | Type | Name | Value |
 |---|---|---|
-| A | panel | الـ IP تبع السيرفر، بيطلعلك جاهز |
+| A | panel | The IP of the server. The setup shows it to you, ready |
 
-- **ضيف السطر بس.** لا تعدّل ولا سطر موجود، لأنه هدول لموقعك.
-- إذا دومينك على Cloudflare، خلّي السطر الجديد «DNS only» (الغيمة رمادي).
+- **Add this record only.** Do not change any record that is already there, because those are for your site.
+- If your domain is on Cloudflare, set the new record to "DNS only" (the grey cloud).
 
-بيستنى لحد ما الدومين يوصل للسيرفر، وبعدها بيجهّز https لحاله. افتح `https://panel.example.com` من هاتفك، ومن قائمة المتصفح ضيفه على الشاشة الرئيسية.
+The setup waits until the domain reaches the server, and then it prepares https by itself. Open `https://panel.example.com` on
+your phone, and from the browser's menu add it to the home screen.
 
-## 5. شو بتلمس الأداة على السيرفر
+## 5. What the tool touches on the server
 
-| الشي | شو بيصير فيه |
+| Thing | What happens to it |
 |---|---|
-| ملفات موقعك | ولا إشي |
-| الداتا بيس | ولا إشي. ما بتتصل فيها أبداً |
-| nginx أو Apache | ملف واحد جديد اسمه `zz-ws-panel.conf`. بينفحص قبل ما يشتغل، وبعده reload بدون ريستارت. ولا ملف من ملفاتك بيتغيّر. ‏Apache بيتفعّل فيه كمان كم module للبروكسي |
-| شهادة https | مجلد صغير `/var/www/ws-acme`، وبرنامج `certbot` إذا مش موجود عندك |
-| Caddy | ملف واحد جديد، وسطر واحد بآخر الـ `Caddyfile`. نسختك القديمة بتضل جنبه |
-| Docker ماسك بورت 80 و 443 | ما بيغيّر إشي. بيعطيك القيم وإنت بتضيفها بالبروكسي تبعك |
-| البورتات | اللوحة بتسمع جوّا السيرفر بس. إذا `ufw` شغّال بيفتح 80 و 443 |
-| ملفات الأداة | `/home/dev/.ws` و `/home/dev/projects` و `/home/dev/.local/bin/ws` |
+| The files of your site | Nothing |
+| The database | Nothing. The tool never connects to it |
+| nginx or Apache | One new file named `zz-ws-panel.conf`. It is checked before it takes effect, and after that comes a reload, without a restart. Not one of your files changes. On Apache, a few modules for the proxy are also turned on |
+| The https certificate | A small folder `/var/www/ws-acme`, and the program `certbot` if you do not have it |
+| Caddy | One new file, and one line at the end of the `Caddyfile`. Your old copy stays next to it |
+| Docker holds ports 80 and 443 | The tool changes nothing. It gives you the values, and you add them in your own proxy |
+| Ports | The panel listens inside the server only. If `ufw` is running, the tool opens 80 and 443 |
+| The files of the tool | `/home/dev/.ws`, `/home/dev/projects` and `/home/dev/.local/bin/ws` |
 
-إذا nginx أو Apache ما قبل الملف، أو الشهادة ما وصلت، بيشيله وبيرجّع كل إشي زي ما كان.
+If nginx or Apache does not accept the file, or the certificate does not arrive, the tool removes the file and puts everything
+back as it was.
 
-**الحماية وقت الشغل:**
+**Protection during work:**
 
-- ‏Claude لازم يسألك قبل `ssh` و `sudo` و `systemctl` و Docker وأوامر الداتا بيس والـ migrations، حتى بالوضع التلقائي.
-- إذا الذاكرة خلصت، لينكس بيسكّر Claude قبل موقعك. وإذا الفاضي قليل، ما بيفتح مشروع جديد.
-- إذا ربطت مجلد موقع شغّال كمشروع، بيحذّرك أول، وما بيحط فيه ولا ملف، و Claude بيعرض عليك كل تعديل قبل ما يحفظه.
+- Claude must ask you before `ssh`, `sudo`, `systemctl`, Docker, database commands and migrations, even in automatic mode.
+- If the memory runs out, Linux closes Claude before your site. And if little memory is free, the tool does not open a new
+  project.
+- If you link the folder of a live site as a project, the tool warns you first and puts no file in that folder, and Claude
+  shows you every change before it saves it.
 
-هاي حماية قوية بس مش جدار. سكربت فيه أمر مخبّى جوّاته ممكن يمرّ إذا وافقت عليه بدون ما تقراه. عشان هيك:
+This protection is strong, but it is not a wall. A script with a command hidden inside it can pass if you approve it without
+reading it. For this reason:
 
-- اشتغل على نسخة من GitHub، مش على مجلد الموقع نفسه.
-- لا تحط كلمة سر الداتا بيس الحقيقية بملف `.env` تبع مشروع التطوير. اعمل داتا بيس تجربة.
+- Work on a copy from GitHub, not on the folder of the site itself.
+- Do not put the real password of the database in the `.env` file of the development project. Create a test database.
 
-## 6. أول ربع ساعة من الهاتف
+## 6. The first quarter of an hour from the phone
 
-اللوحة بتفتح إنجليزي. زر الترجمة فوق بيقلبها عربي، وفيه الفاتح والغامق. الإعدادات والمتجر والسيرفرات جوّا «كمان».
+The panel opens in English. The translation button at the top switches it to Arabic, and it also has light and dark. Settings,
+Store and Servers are inside "More".
 
-1. **الإعدادات ← الدخول:** ضيف البصمة أو Face ID، وبعدها «كود من تطبيق». هاي أهم خطوة لأنه اللوحة مفتوحة من الإنترنت.
-2. **الإعدادات ← حسابات Claude:** سجّل دخول باشتراكك. لحساب ثاني اضغط «ضيف حساب»، وكل مشروع بيختار حسابه.
-3. **الإعدادات ← GitHub:** اربط حسابك.
-4. **مشروع جديد:** اختار الريبو، وبيفتحله جلسة tmux و Claude و Shell.
-5. **السيرفرات:** ضيف سيرفرات البرودكشن، انسخ مفتاحك عليها، واكتب «شو عليه» عشان Claude يعرف وين التطبيق. بعدها اربط كل سيرفر بمشروعه.
-6. **المتجر ← أدوات:** نزّل Node.js و Chrome إذا بدك المتصفح المشترك.
-7. **المراقبة ← تنبيهات على تيليجرام:** عشان يوصلك خبر إذا موقع وقع أو Claude مستني جوابك.
+1. **Settings → Getting in:** Add Face ID or your fingerprint, and after that "Code from an app". This is the most important
+   step, because the panel is open to the internet.
+2. **Settings → Claude accounts:** Sign in with your subscription. For a second account press "Add account", and each project
+   chooses its account.
+3. **Settings → GitHub:** Connect your account.
+4. **New project:** Choose the repo, and the panel opens a tmux session for it, with Claude and Shell.
+5. **Servers:** Add your production servers, put your key on them, and fill in "What runs on it" so that Claude knows where
+   the app is. After that, link each server to its project.
+6. **Store → Tools:** Install Node.js and Chrome if you want the shared browser.
+7. **Monitor → Alerts on Telegram:** So that you get a message if a site goes down or Claude is waiting for your answer.
 
-لو سكّرت الهاتف أو انطفت اللوحة، الجلسات بتضل شغّالة على السيرفر.
+If you close the phone or the panel goes off, the sessions keep running on the server.
 
-## 7. أوامر بتلزمك
+## 7. Commands that you will need
 
-بتشتغل من ssh بمستخدم `dev`:
+They run over ssh, as the user `dev`:
 
 ```bash
-ws                                 # حالة المشاريع
-ws open shop                       # ادخل على جلسة tmux تبعت المشروع
-ws web restart                     # شغّل اللوحة من جديد
-ws web passwd                      # نسيت كلمة السر
-ws doctor                          # شو ناقص السيرفر
-ws domain panel.example.com        # ركّب العنوان أو غيّره
-ws domain off                      # شيل اللوحة عن الإنترنت
-ws stop shop                       # طفّي مشروع
+ws                                 # the state of the projects
+ws open shop                       # go into the tmux session of the project
+ws web restart                     # start the panel again
+ws web passwd                      # you forgot the password
+ws doctor                          # what the server is missing
+ws domain panel.example.com        # set the address or change it
+ws domain off                      # take the panel off the internet
+ws stop shop                       # turn off a project
 ```
 
-**اللوحة ما بتفتح؟** شغّل `ws web restart`، والسبب بيكون مكتوب بـ `tmux attach -t ws-panel`.
+**The panel does not open?** Run `ws web restart`. The reason is written in `tmux attach -t ws-panel`.
 
-**بدك توقفها كلها فوراً؟** هالثلاث أسطر، والموقع ما بيتأثر:
+**Do you want to stop all of it immediately?** Run these three lines. The site is not affected:
 
 ```bash
 ws autostart off
@@ -133,76 +156,84 @@ ws domain off
 tmux kill-server
 ```
 
-وترجّعها بـ `ws autostart on` و `ws up` و `ws domain panel.example.com`.
+To bring it back, run `ws autostart on`, `ws up` and `ws domain panel.example.com`.
 
-## 8. تحديث أو شيل
+## 8. Update or remove
 
-**تحديث:** ارفع `ws.py` الجديد وشغّل نفس الأمر `python3 ws.py setup`. المشاريع والإعدادات بتضل.
+**Update:** Upload the new `ws.py` and run the same command, `python3 ws.py setup`. The projects and the settings stay.
 
-**شيلها كلها:** من ssh عادي مش من جوّا tmux:
+**Remove all of it:** From a plain ssh login, not from inside tmux:
 
 ```bash
 ws uninstall
 ```
 
-بيشيل اللوحة وعنوانها وإعداداتها. بيضل `~/projects` وحساب Claude الأساسي.
+It removes the panel, its address and its settings. `~/projects` and the main Claude account stay.
 
-## 9. كيف تكمّل تطوير عليها
+## 9. How to keep developing it
 
-1. من اللوحة: مشروع جديد ← فاضي، وسمّيه `workspace`.
-2. من «الملفات» ارفع `ws-source.zip`، ومن الطرفية (بدها Node.js من المتجر):
+1. From the panel: New project → Empty, and name it `workspace`.
+2. From "Files" upload `ws-source.zip`, and from the Terminal (it needs Node.js from the Store):
 
 ```bash
 python3 -m zipfile -e ws-source.zip .
 npm ci && npm run build
 ```
 
-3. احكي مع Claude بنفس المشروع. ملف `CLAUDE.md` بيشرحله الكود والقواعد من أول محادثة.
-4. جرّب التعديل على جنب، بدون ما تلمس اللوحة اللي شغّال عليها:
+3. Talk with Claude in the same project. The file `CLAUDE.md` explains the code and the rules to it from the first conversation.
+4. Try the change on the side, without touching the panel that you are using:
 
 ```bash
 bash dev.sh
 ```
 
-بيشتغل على `localhost:8790` بإعدادات ومشاريع لحاله. افتحه من «المتصفح» جوّا اللوحة.
+It runs on `localhost:8790` with its own settings and projects. Open it from "Browser" inside the panel.
 
-5. عجبك؟ ركّبه: `python3 dist/ws.py setup`
+5. Do you like it? Install it: `python3 dist/ws.py setup`
 
-**وين كل إشي بالكود:**
+**Where everything is in the code:**
 
-| المكان | شو فيه |
+| Place | What is there |
 |---|---|
-| `src/ws.py` | السيرفر كله: المشاريع، tmux، الحسابات، git، المراقبة، المتصفح، الدومين. بايثون بدون أي مكتبة |
-| `src/ui/` | الواجهة (Preact). كل شاشة بملف داخل `apps/` |
-| `src/demo/` | النسخة التجريبية ببيانات وهمية |
-| `build.mjs`، `pack.py` | بيجمعوا كل إشي بـ `dist/ws.py` |
-| `test/` | الفحوصات. **ممنوع تشتغل على سيرفر حي** لأنها بتعيد بناء nginx وداتا بيس. مقفولة لحالها إلا على جهاز للتجارب |
+| `src/ws.py` | The whole server: projects, tmux, accounts, git, monitoring, the browser, the domain. Python without any library |
+| `src/ui/` | The interface (Preact). Each screen is one file inside `apps/` |
+| `src/demo/` | The demo version, with made-up data |
+| `build.mjs`, `pack.py` | They put everything together into `dist/ws.py` |
+| `test/` | The tests. **They must never run on a live server**, because they rebuild nginx and a database. They lock themselves, except on a test machine |
 
-## 10. شو انفحص وشو لأ
+## 10. What was tested and what was not
 
-**انفحص فعلياً، على سيرفر تجارب Ubuntu 24.04:**
+**Really tested, on a test server with Ubuntu 24.04:**
 
-- التركيب جنب nginx حقيقي عليه موقع https و PostgreSQL حقيقي، والاثنين عليهم طلبات طول الوقت: ولا طلب فشل، ولا ريستارت، وملف واحد جديد بس.
-- 14 ترتيب مختلف لـ nginx و Apache، وجنب Caddy: زوّار الموقع بيشوفوا نفس الشي قبل وأثناء وبعد.
-- هالملف نفسه: مشيت على خطواته حرف حرف من مستخدم جديد، من أول التركيب لحد الشيل.
-- كل الشاشات بالعربي والإنجليزي، فاتح وغامق، على مقاس هاتف وكمبيوتر.
-- ‏Claude Code الحقيقي (2.1.358) بالدردشة والأسئلة والصور والصلاحيات، بس مع رد وهمي بدل السيرفرات الحقيقية.
-- البصمة، كود التطبيق، القفل بعد المحاولات الغلط، المتصفح المشترك، رفع ملفات كبيرة.
-- إنه مستخدم ثاني على نفس السيرفر، مثل مستخدم الموقع لو انخترق، ما بيقدر يفوت على المتصفح المشترك.
-- بايثون 3.8 و 3.13، و tmux من 3.0 لـ 3.4.
+- The install next to a real nginx with an https site on it, and a real PostgreSQL, both with requests on them the whole time:
+  not one request failed, no restart, and only one new file.
+- 14 different setups of nginx and Apache, and next to Caddy: the visitors of the site see the same thing before, during and
+  after.
+- This file itself: I followed its steps letter by letter as a new user, from the start of the install to the removal.
+- All the screens in Arabic and English, light and dark, at the size of a phone and of a computer.
+- The real Claude Code (2.1.358) with chat, questions, images and permissions, but with a fake answer in place of the real
+  servers.
+- The fingerprint, the code from the app, the lock after wrong attempts, the shared browser, the upload of large files.
+- That a second user on the same server, for example the user of the site if someone breaks into it, cannot get into the shared
+  browser.
+- Python 3.8 and 3.13, and tmux from 3.0 to 3.4.
 
-**ما انفحص، وإنت أول واحد بيجرّبه:**
+**Not tested, and you are the first one to try it:**
 
-- اشتراك Claude حقيقي، وظهور الجلسات بتطبيق Claude على الهاتف.
-- تنزيل Claude Code نفسه بالسيتب: بيستخدم سكربت Anthropic الرسمي، بس شبكة جهاز التجارب ما سمحتلي أنزّله منه. جرّبت على نسخة كانت موجودة.
-- شهادة Let's Encrypt حقيقية. جرّبت كل الخطوات بشهادة تجربة.
-- ‏GitHub حقيقي: السحب والرفع والـ runner انفحصوا على GitHub وهمي.
-- تيليجرام حقيقي، وريستارت كامل لسيرفر حقيقي، وآيفون حقيقي.
-- موقع بيفتح على IPv6: الكود بيحسب حسابه، بس ما كان عندي IPv6 أجرّب عليه.
-- أمر `systemctl reload` نفسه: جهاز التجارب ما عليه systemd، فاستخدمت أمر الـ reload المباشر تبع nginx و Apache.
+- A real Claude subscription, and the sessions showing in the Claude app on the phone.
+- The install of Claude Code itself in the setup: it uses the official script of Anthropic, but the network of the test machine
+  did not let me download it from there. I tried with a copy that was already there.
+- A real Let's Encrypt certificate. I tried all the steps with a test certificate.
+- A real GitHub: pull, push and the runner were tested on a fake GitHub.
+- A real Telegram, a full reboot of a real server, and a real iPhone.
+- A site that opens over IPv6: the code takes it into account, but I had no IPv6 to try it on.
+- The command `systemctl reload` itself: the test machine has no systemd, so I used the direct reload command of nginx and
+  Apache.
 
-**حدود معروفة:**
+**Known limits:**
 
-- بعض المواقع، مثل تسجيل دخول Google، ممكن ترفض المتصفح المشترك لأنه كروم بيعلن إنه في برنامج بيتحكم فيه. سجّل دخولها من هاتفك.
-- اللوحة لشخص واحد. ما في مستخدمين وصلاحيات.
-- إذا استخدمت لوحة استضافة مثل aaPanel أو Plesk، ما بتعدّل على إعداداتها. بتعطيك القيم وإنت بتضيفها.
+- Some sites, for example the Google sign-in, can refuse the shared browser, because Chrome announces that a program controls
+  it. Sign in to them from your phone.
+- The panel is for one person. There are no users and permissions.
+- If you use a hosting panel such as aaPanel or Plesk, the tool does not change its settings. It gives you the values, and you
+  add them.

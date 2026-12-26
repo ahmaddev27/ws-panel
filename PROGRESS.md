@@ -1,0 +1,168 @@
+# Progress
+
+Where each task of [MILESTONES.md](MILESTONES.md) stands, and how the finished ones were checked. A row is set in the same
+commit that finishes its task.
+
+Last update: 2026-12-26.
+
+| Milestone | Tasks | Done | State |
+|---|---|---|---|
+| M0 · Repository and baseline | 10 | 10 | Done |
+| M1 · First install on a real server | 19 | 0 | Waiting for the owner. [#1] is the first step |
+| M2 · Tried for real | 10 | 0 | Starts with M1 |
+| M3 · Developing from the panel | 3 | 0 | Needs M1 |
+| M4 · Hardening | 5 | 0 | Open. Needs no server |
+| M5 · Sign-in and remembered devices | 13 | 0 | The spec is written and reviewed, and the issues are open. [#14] is first |
+
+## What comes next
+
+| Who | What |
+|---|---|
+| 👤 The owner | [#1]: a snapshot and a look at the server. Then [#2], [#3] and [#4], in this order |
+| 👤 The owner | [#13]: six questions about sign-in. Work can start with the recommended answers |
+| 👤 The owner | [#12]: the licence of the code |
+| Claude | M5 from [#14] on, and M4. Each change is a pull request that closes its issue |
+
+Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 details in a private advisory.
+
+## M0 · Repository and baseline
+
+| Task | State | How it was checked |
+|---|---|---|
+| T0.1 The source at the root | ✅ 2026-12-26 | Checksums of the 80 files before and after the move: all the same |
+| T0.2 A repository on GitHub | ✅ 2026-12-26 | The first commit, `a68ee91`, is the source as handed over. `main` on GitHub is the local `main` |
+| T0.3 No secret in the repository | ✅ 2026-12-26 | A search of every file for keys, tokens, passwords, e-mail addresses, IPs and domains found two made-up keys that the tests use (`test/rig/claude:18`, `test/t2b.py:30`) and example addresses. Nothing real |
+| T0.4 The source passes its checks | ✅ 2026-12-26 | `src/ws.py` (6088 lines) parses with the grammar of Python 3.8, every import is in the standard library, and `pyflakes` prints nothing. The build check repeats this on every push |
+| T0.5 The handed-over file comes from this source | ✅ 2026-12-26 | A fresh build with Node 24 has the same Python part, and each of the 11 embedded files is the same after decompression. The bytes of the whole file differ because of the gzip header: [#8] |
+| T0.6 A complete lock file | ✅ 2026-12-26 | With the handed-over lock file, `npm ci` stopped in the build check: 25 packages of esbuild were missing. Since commit `fcf8b0c` it passes |
+| T0.7 A build check | ✅ 2026-12-26 | [Run 51950346543](https://github.com/ahmaddev27/ws-panel/actions/runs/51950346543) on `fcf8b0c`: Build, Python 3.8 and Python 3.13 are green |
+| T0.8 The documents, in English | ✅ 2026-12-26 | A second reader compared the English HANDOFF with the Arabic original: a faithful translation. Four readers reviewed the sign-in spec, and each of their 71 findings was checked against the code before the spec was revised |
+| T0.9 Release v2.0 | ✅ 2026-12-26 | Tag `v2.0` on `a68ee91`. Both files were downloaded again from the release, and `sha256sum -c` printed `ws.py: OK` (1,167,366 bytes) |
+| T0.10 Labels, milestones, issues, private reporting | ✅ 2026-12-26 | 7 labels, 5 milestones, issues [#1] to [#26], private reporting of weaknesses on, and four draft advisories |
+
+## M1 · First install on a real server
+
+| Task | State | How it was checked |
+|---|---|---|
+| T1.1 👤 Backup | ⬜ [#1] | |
+| T1.2 👤 System and memory | ⬜ [#1] | |
+| T1.3 👤 What answers on ports 80 and 443 | ⬜ [#1] | |
+| T1.4 👤 The site, before | ⬜ [#1] | |
+| T1.5 👤 Names and passwords | ⬜ [#1] | |
+| T1.6 👤 Download the file and check it | ⬜ [#2] | |
+| T1.7 👤 The user `dev`, and the setup | ⬜ [#2] | |
+| T1.8 👤 Check | ⬜ [#2] | |
+| T1.9 👤 The web server's settings, before | ⬜ [#3] | |
+| T1.10 👤 The address | ⬜ [#3] | |
+| T1.11 👤 What changed on the server | ⬜ [#3] | |
+| T1.12 👤 On the phone | ⬜ [#3] | |
+| T1.13 👤 Getting in | ⬜ [#4] | |
+| T1.14 👤 Claude accounts | ⬜ [#4] | |
+| T1.15 👤 GitHub | ⬜ [#4] | |
+| T1.16 👤 New project | ⬜ [#4] | |
+| T1.17 👤 Tools | ⬜ [#4] | |
+| T1.18 👤 Alerts on Telegram | ⬜ [#4] | |
+| T1.19 👤 Servers | ⬜ [#4] | |
+
+## M2 · Tried for real
+
+| Task | State | How it was checked |
+|---|---|---|
+| T2.1 👤 A real Claude subscription | ⬜ [#5] | |
+| T2.2 👤 The install of Claude Code by the setup | ⬜ [#5] | |
+| T2.3 👤 A real Let's Encrypt certificate | ⬜ [#5] | |
+| T2.4 👤 A real GitHub: pull and push | ⬜ [#5] | |
+| T2.5 👤 A real GitHub runner, on a private repository only | ⬜ [#5] | |
+| T2.6 👤 A real Telegram | ⬜ [#5] | |
+| T2.7 👤 A real iPhone | ⬜ [#5] | |
+| T2.8 👤 The real `systemctl reload` | ⬜ [#5] | |
+| T2.9 👤 A site over IPv6 | ⬜ [#5] | |
+| T2.10 👤 A full reboot, without rebooting for the test | ⬜ [#5] | |
+
+## M3 · Developing from the panel
+
+| Task | State | How it was checked |
+|---|---|---|
+| T3.1 👤 Build on the server | ⬜ [#6] | |
+| T3.2 👤 The panel on the side | ⬜ [#6] | |
+| T3.3 The first change, from an issue to the running panel | ⬜ [#7] | |
+
+## M4 · Hardening
+
+| Task | State | How it was checked |
+|---|---|---|
+| T4.1 Releases are built by the build check | ⬜ [#8] | |
+| T4.2 `npm run build` works on Windows | ⬜ [#9] | The three causes were found on Windows 11 with Node 24 and Python 3.12. The fix is not written yet |
+| T4.3 The page starts in the phone's language | ⬜ [#10] | |
+| T4.4 The tests run in the build check | ⬜ [#11] | |
+| T4.5 🔒 The panel checks who answers on the shared browser's port | ⬜ [#26] | Read from the code by two readers. Not tried on a running system |
+
+## M5 · Sign-in and remembered devices
+
+Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
+
+| Task | State | How it was checked |
+|---|---|---|
+| 👤 The owner's answers to six questions | ⬜ [#13] | |
+| S1 `ws web reset` and `ws web signout` | ⬜ [#14] | |
+| S2 A signed-out device loses the Browser screen too | ⬜ [#15] | |
+| S3 The warning stays while the password alone opens the panel | ⬜ [#16] | |
+| S4 A device stays signed in while it is used | ⬜ [#17] | |
+| S5 Settings lists the signed-in devices | ⬜ [#18] | |
+| S6 A message at every sign-in and when a way in changes | ⬜ [#19] | |
+| S7 🔒 Wrong codes are counted for the panel as a whole | ⬜ [#20] | |
+| S8 Offer Face ID right after a password sign-in | ⬜ [#21] | |
+| S9 The page around a sign-out | ⬜ [#22] | |
+| S10 🔒 Face ID keeps working while the panel is being guessed at | ⬜ [#23] | |
+| S11 "Not my device": a sign-in that ends after 12 hours | ⬜ [#24] | |
+| 👤 The owner's check on his phone | ⬜ [#25] | |
+
+## Decisions
+
+| Date | Decision | Who, and why |
+|---|---|---|
+| 2026-12-26 | The project in this repository is the Workspace panel itself, under the name `ws-panel` | The owner |
+| 2026-12-26 | The repository is public | The owner, so that the build check can run. The rules that follow from it are in [CLAUDE.md](CLAUDE.md) |
+| 2026-12-26 | Everything on GitHub is in English | The owner. The Arabic handoff is in the history of `HANDOFF.md`, commit `a68ee91` |
+| 2026-12-26 | Tasks are GitHub issues under milestones. MILESTONES.md is the plan and this file is the record | The owner asked for issues. It replaces the first choice, a task list in files only |
+| 2026-12-26 | Release v2.0 is the handed-over file itself, not a new build | Claude. It is the file that its author tested, and a new build differs in its bytes (#8) |
+| 2026-12-26 | Sign-in: no code by e-mail. Face ID is the daily way in, the password with a code from an app is the spare one, and a device is remembered by its session | Proposed by Claude in the spec. The owner's answers are collected in [#13] |
+| 2026-12-26 | A weakness is written down in a private security advisory, and its issue says only what changes | Claude, because the repository is public |
+| 2026-12-26 | No self-hosted runner on this repository, and tests only on machines that GitHub hosts | Claude, because a pull request from a stranger would run on the owner's server |
+
+## Log
+
+- 2026-12-26: The source was moved to the root of the repository and committed as handed over (`a68ee91`). The repository was
+  created on GitHub.
+- 2026-12-26: A build check was added (`c060a88`, `8a6879e`). The lock file was completed, and the check is green (`fcf8b0c`).
+- 2026-12-26: Release v2.0 was published. Labels, milestones and issues [#1] to [#12] were created.
+- 2026-12-26: The sign-in spec was written, reviewed by four readers and revised. Issues [#13] to [#26] and four private
+  advisories were created.
+- 2026-12-26: README, HANDOFF and SECURITY in English, this file and MILESTONES.md were added. M0 is done.
+
+[#1]: https://github.com/ahmaddev27/ws-panel/issues/1
+[#2]: https://github.com/ahmaddev27/ws-panel/issues/2
+[#3]: https://github.com/ahmaddev27/ws-panel/issues/3
+[#4]: https://github.com/ahmaddev27/ws-panel/issues/4
+[#5]: https://github.com/ahmaddev27/ws-panel/issues/5
+[#6]: https://github.com/ahmaddev27/ws-panel/issues/6
+[#7]: https://github.com/ahmaddev27/ws-panel/issues/7
+[#8]: https://github.com/ahmaddev27/ws-panel/issues/8
+[#9]: https://github.com/ahmaddev27/ws-panel/issues/9
+[#10]: https://github.com/ahmaddev27/ws-panel/issues/10
+[#11]: https://github.com/ahmaddev27/ws-panel/issues/11
+[#12]: https://github.com/ahmaddev27/ws-panel/issues/12
+[#13]: https://github.com/ahmaddev27/ws-panel/issues/13
+[#14]: https://github.com/ahmaddev27/ws-panel/issues/14
+[#15]: https://github.com/ahmaddev27/ws-panel/issues/15
+[#16]: https://github.com/ahmaddev27/ws-panel/issues/16
+[#17]: https://github.com/ahmaddev27/ws-panel/issues/17
+[#18]: https://github.com/ahmaddev27/ws-panel/issues/18
+[#19]: https://github.com/ahmaddev27/ws-panel/issues/19
+[#20]: https://github.com/ahmaddev27/ws-panel/issues/20
+[#21]: https://github.com/ahmaddev27/ws-panel/issues/21
+[#22]: https://github.com/ahmaddev27/ws-panel/issues/22
+[#23]: https://github.com/ahmaddev27/ws-panel/issues/23
+[#24]: https://github.com/ahmaddev27/ws-panel/issues/24
+[#25]: https://github.com/ahmaddev27/ws-panel/issues/25
+[#26]: https://github.com/ahmaddev27/ws-panel/issues/26

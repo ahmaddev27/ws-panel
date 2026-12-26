@@ -15,6 +15,23 @@ The owner uses it mainly from a phone, in Palestinian Arabic or English, on a se
 - No new Python packages, and nothing newer than Python 3.8 and tmux 2.9.
 - What runs on the phone comes first: check 390 px wide, in both languages, light and dark.
 
+## Plan and progress
+
+`MILESTONES.md` is the plan: the milestones, their tasks, and what makes each task done. `PROGRESS.md` says where each task stands.
+Every task has a GitHub issue under its milestone, and a change closes its issue with `Closes #N` in the pull request. When a task
+is finished, in the same commit: set its row in `PROGRESS.md`, write in that row how it was checked, update the table at the top,
+and add a dated line to the log at the end. A task marked 👤 is done by the owner on his server: tick it only when he reports the
+result. Designs are in `docs/specs/`; sign-in is `docs/specs/sign-in.md`.
+
+## The repository is public
+
+- Everything on GitHub is in English: files, issues, milestones, releases and commit messages. The texts of the panel itself stay in
+  both languages.
+- Nothing about the owner's server goes into a file, an issue, a comment or a commit: no address, IP, domain, user name or secret.
+- A weakness in the code goes into a private security advisory, with the way to use it (`SECURITY.md`). Its issue says what changes.
+- Never attach a self-hosted runner to this repository: a pull request from a stranger could then run its own code on the owner's
+  server. `ws runner add` is for private repositories. Tests run only on machines that GitHub hosts.
+
 ## Build and check
 
     npm ci                    # once
