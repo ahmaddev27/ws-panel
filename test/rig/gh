@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+# test stand-in for the GitHub CLI
+import json, os, subprocess, sys, hashlib, tarfile, io, time
+a = sys.argv[1:]; j = " ".join(a)
+try: open("/tmp/gh-args.log", "a").write(j + "\n")
+except OSError: pass
+SRC = "/home/dev/gh-remote"
+def out(x): print(json.dumps(x)); sys.exit(0)
+tar_path = "/tmp/fake-runner.tar.gz"
+def tar():
+    b = io.BytesIO(); t = tarfile.open(fileobj=b, mode="w:gz")
+    for n, s in (("config.sh", "#!/bin/bash\necho \"args: $*\"\n[ \"$1\" = remove ] && { rm -f .runner; echo removed; exit 0; }\necho '{}' > .runner\necho '√ Runner successfully added'\n"),
+                 ("run.sh", "#!/bin/bash\necho '√ Connected to GitHub'\necho \"$(date) Listening for Jobs\"\nsleep 100000\n")):
+        i = tarfile.TarInfo(n); i.mode = 0o755; i.size = len(s.encode()); t.addfile(i, io.BytesIO(s.encode()))
+    t.close(); open(tar_path, "wb").write(b.getvalue()); return hashlib.sha256(b.getvalue()).hexdigest()
+if j.startswith("auth status"):
+    if os.path.exists("/tmp/gh-out") and not os.path.exists("/tmp/gh-approve"): print("You are not logged into any GitHub hosts. To log in, run: gh auth login"); sys.exit(1)
+    print("github.com\n  ✓ Logged in to github.com account dev-user (keyring)"); sys.exit(0)
+if j.startswith("auth login --hostname"):
+    if sys.stdin.isatty(): print("? Authenticate Git with your GitHub credentials? (Y/n)"); time.sleep(60); sys.exit(1)
+    print("\n! First copy your one-time code: 1A2B-3C4D\nOpen this URL to continue in your web browser: https://github.com/login/device", flush=True)
+    for _ in range(240):
+        if os.path.exists("/tmp/gh-approve"): print("✓ Authentication complete.\n✓ Logged in as dev-user"); sys.exit(0)
+        time.sleep(.5)
+    sys.exit(1)
+if j == "auth setup-git": sys.exit(0)
+if j.startswith("repo list"): out([{"nameWithOwner": "dev-user/shop-api", "isPrivate": True, "description": "Orders API", "pushedAt": "2026-12-24T10:00:00Z"}, {"nameWithOwner": "dev-user/clinic.site", "isPrivate": False, "description": "موقع العيادة", "pushedAt": "2026-12-20T10:00:00Z"}])
+if a[:2] == ["repo", "clone"]:
+    s = a[2].split("/")[1]; p = "%s/%s.git" % (SRC, s)
+    if not os.path.isdir(p): print("GraphQL: Could not resolve to a Repository"); sys.exit(1)
+    r = subprocess.call(["git", "clone", p, a[3]])
+    subprocess.call(["git", "-C", a[3], "config", "remote.origin.url", "https://github.com/%s.git" % a[2]]); subprocess.call(["git", "-C", a[3], "config", "url.%s/.insteadOf" % SRC, "https://github.com/dev-user/"]); sys.exit(r)
+if a[:2] == ["repo", "create"]:
+    os.makedirs(a[2]); subprocess.call(["git", "-C", a[2], "init", "-q"]); print("✓ Created repository dev-user/%s on GitHub" % a[2]); sys.exit(0)
+if a[:2] == ["repo", "view"]: out({"nameWithOwner": "dev-user/shop-api", "isPrivate": not os.path.exists("/tmp/gh-public"), "viewerPermission": "ADMIN"})
+if j == "api user": out({"id": 42, "login": "dev-user", "name": "Dev User"})
+if j == "api repos/actions/runner/releases/latest":
+    d = tar(); d = "0" * 64 if os.path.exists("/tmp/gh-badsum") else d
+    out({"tag_name": "v2.338.0", "body": "## SHA-256 Checksums\n- actions-runner-linux-x64-2.338.0.tar.gz: %s\n" % d, "assets": [{"name": "actions-runner-linux-x64-2.338.0.tar.gz"}]})
+if a[:2] == ["release", "download"]:
+    d = a[a.index("-D") + 1]; open(d + "/" + a[a.index("-p") + 1], "wb").write(open(tar_path, "rb").read()); sys.exit(0)
+if "registration-token" in j or "remove-token" in j: out({"token": "TESTTOKEN"})
+if j == "auth login --help": print("  -w, --web"); sys.exit(0)
+if j.startswith("api repos/dev-user/shop-api/actions/runs?per_page="): out({"total_count": 2, "workflow_runs": [{"id": 901, "display_title": "fix: totals", "status": "completed", "conclusion": "failure", "name": "CI", "head_branch": "main", "created_at": "2026-12-25T15:00:00Z", "html_url": "https://github.com/dev-user/shop-api/actions/runs/901"}, {"id": 900, "display_title": "feat: coupons", "status": "completed", "conclusion": "success", "name": "CI", "head_branch": "main", "created_at": "2026-12-24T15:00:00Z", "html_url": "https://github.com/dev-user/shop-api/actions/runs/900"}]})
+if j.startswith("run view"): print("test\tRun tests\t2026-12-25T15:01:00Z FAIL src/total.test.js\ntest\tRun tests\t2026-12-25T15:01:01Z   expected 40 got 45"); sys.exit(0)
+if j.startswith("run rerun"): print("✓ Requested rerun"); sys.exit(0)
+if j.startswith("pr create"): print("https://github.com/dev-user/shop-api/pull/7"); sys.exit(0)
+print("fake gh: unknown: " + j); sys.exit(1)

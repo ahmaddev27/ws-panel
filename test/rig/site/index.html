@@ -1,0 +1,5 @@
+<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>Test page</title><style>body{font:18px sans-serif;margin:20px}input,button,a{display:block;margin:14px 0;font-size:18px;padding:10px}</style>
+<h1 id=h>Hello from the server</h1><a id=l href="/two.html">Second page</a><a id=n href="/two.html" target=_blank>New tab</a>
+<input id=i placeholder="type here" oninput="document.title='typed '+this.value"><button id=b onclick="document.title='clicked '+(++window.k||(window.k=1))">Click me</button>
+<button id=a onclick="alert('are you sure?');document.title='after alert'">Alert</button><input id=f type=file onchange="document.title='file '+this.files[0].name+' '+this.files[0].size"><a id=d href="/data.csv" download>Download</a>
+<div style="height:1800px"></div><p id=end>The end</p>

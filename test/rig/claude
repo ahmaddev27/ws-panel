@@ -1,0 +1,22 @@
+#!/bin/bash
+# test wrapper: the real Claude Code binary, talking to the local stand-in API
+REAL=/home/claude/cc/node_modules/@anthropic-ai/claude-code/bin/claude.exe
+D=${CLAUDE_CONFIG_DIR:-$HOME/.claude}; J=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
+mkdir -p "$D"
+if [ "$1 $2" = "auth status" ]; then
+  if [ -f "$D/.fake-login" ]; then cat "$D/.fake-login"; exit 0; fi
+  echo '{"loggedIn": false, "authMethod": "none", "loginExpiresAt": null}'; exit 1
+fi
+if [ "$1 $2" = "auth logout" ]; then rm -f "$D/.fake-login"; echo "Logged out"; exit 0; fi
+if [ "$1" != "auth" ]; then
+  python3 -I - "$J" <<'PY'
+import json, os, sys
+p = sys.argv[1]; d = json.load(open(p)) if os.path.exists(p) else {}
+if not d.get("hasCompletedOnboarding"):
+    d.update(hasCompletedOnboarding=True, lastOnboardingVersion="2.1.358", theme="dark", customApiKeyResponses={"approved": ["00000000000000000000"], "rejected": []}); json.dump(d, open(p, "w"))
+PY
+  export ANTHROPIC_BASE_URL=http://127.0.0.1:8899 ANTHROPIC_API_KEY=sk-ant-test-0000000000000000000000000000
+  unset CLAUDE_CODE_OAUTH_TOKEN
+fi
+echo "$(date +%T) cfg=$D args=$*" >> /tmp/claude-args.log
+exec $REAL "$@"
