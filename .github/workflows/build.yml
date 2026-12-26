@@ -2,14 +2,10 @@
 # The tests in test/ are NOT run here: they need a whole machine set up for them (see test/README.md).
 name: build
 
-# Started by hand for now (Actions -> build -> Run workflow, or `gh workflow run build`).
-# On 2026-12-26 GitHub refused to start any job for this account: "recent account payments have
-# failed or your spending limit needs to be increased". Until Billing & plans is sorted out, a run
-# on every push would only fail and send mail. Then put the two triggers back:
-#   push:
-#     branches: [main]
-#   pull_request:
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
