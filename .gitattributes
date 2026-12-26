@@ -1,0 +1,5 @@
+# Everything here runs on Linux. A script that arrives with Windows line endings does not start,
+# so every text file stays LF on every machine, Windows included.
+* text=auto eol=lf
+*.png binary
+*.woff2 binary

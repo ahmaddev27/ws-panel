@@ -1,0 +1,77 @@
+# Builds the one file that goes on the server and checks what can be checked without a server.
+# The tests in test/ are NOT run here: they need a whole machine set up for them (see test/README.md).
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build dist/ws.py
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      # The Python that runs pack.py decides the gzip bytes inside dist/ws.py: 3.11 and 3.12 let zlib
+      # write the gzip header, which puts the build machine's system in it. Keep one version here so
+      # that two builds of the same source can be compared by checksum.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - run: npm ci
+
+      - run: npm run build
+
+      - name: The generated icon list matches the screens
+        run: git diff --exit-code -- src/ui/icons.gen.js
+
+      - name: Lint
+        run: |
+          python3 -m pip install --quiet pyflakes
+          python3 -m pyflakes src/ws.py pack.py src/demo/page.py
+
+      - name: The packed file starts and lists its commands
+        run: python3 dist/ws.py help
+
+      - name: Checksum
+        run: cd dist && sha256sum ws.py | tee ws.py.sha256
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ws
+          path: |
+            dist/ws.py
+            dist/ws.py.sha256
+          if-no-files-found: error
+
+  python:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # The oldest and the newest Python the panel promises to run on.
+    container: python:${{ matrix.python }}-slim
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.8", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - run: python -m py_compile src/ws.py
+      - run: python src/ws.py help
