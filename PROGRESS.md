@@ -151,6 +151,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 - 2026-12-27: `ws domain` copies the owner's Caddyfile with `cp -p` and never passes it through a text, and
   `ws domain off` has Caddy check the file before the reload ([#27]).
 - 2026-12-27: Version 2.0.1, so that the install gets both fixes. The install can go on once its release is out.
+- 2026-12-27: Release v2.0.1 was published from the file that the build check made on `main` (`932d57c`). It was
+  downloaded again and `sha256sum -c` printed `ws.py: OK`. [#2] downloads it. Nobody has run this build on a real machine.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
