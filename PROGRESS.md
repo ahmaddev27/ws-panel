@@ -129,6 +129,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 | 2026-12-26 | Everything on GitHub is in English | The owner. The Arabic handoff is in the history of `HANDOFF.md`, commit `a68ee91` |
 | 2026-12-26 | Tasks are GitHub issues under milestones. MILESTONES.md is the plan and this file is the record | The owner asked for issues. It replaces the first choice, a task list in files only |
 | 2026-12-26 | Release v2.0 is the handed-over file itself, not a new build | Claude. It is the file that its author tested, and a new build differs in its bytes (#8) |
+| 2026-12-27 | Release 2.0.1 is built by GitHub from `main` and holds [#27] and [#28]. The install uses it instead of 2.0 | The owner. Nobody has run this build on a real machine: its two changes were checked with stand-ins only |
 | 2026-12-26 | Sign-in: no code by e-mail. Face ID is the daily way in, the password with a code from an app is the spare one, and a device is remembered by its session | Proposed by Claude in the spec. The owner accepted it, with the six recommended answers of [#13], on 2026-12-27 |
 | 2026-12-26 | A weakness is written down in a private security advisory, and its issue says only what changes | Claude, because the repository is public |
 | 2026-12-26 | No self-hosted runner on this repository, and tests only on machines that GitHub hosts | Claude, because a pull request from a stranger would run on the owner's server |
@@ -148,7 +149,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 - 2026-12-27: Autostart reads the cron table before it writes it, and keeps a copy ([#28]). `checks/` holds checks that
   are safe to run anywhere; the build check runs them.
 - 2026-12-27: `ws domain` copies the owner's Caddyfile with `cp -p` and never passes it through a text, and
-  `ws domain off` has Caddy check the file before the reload ([#27]). The install can go on.
+  `ws domain off` has Caddy check the file before the reload ([#27]).
+- 2026-12-27: Version 2.0.1, so that the install gets both fixes. The install can go on once its release is out.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
