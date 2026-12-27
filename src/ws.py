@@ -4070,7 +4070,7 @@ def caddy_check():
 
 
 def caddy_on(name, owner):
-    """Give the panel its own file and one line in the Caddyfile to read it. A Caddyfile that Caddy then refuses goes back."""
+    """Give the panel its own file and one line in the Caddyfile to read it. When a write fails or Caddy refuses the result, both go back."""
     old = root_read(CADDY_MAIN) if os.path.exists(CADDY_MAIN) else None
     ours = root_read(CADDY_OURS) if os.path.exists(CADDY_OURS) else None
     if owner:
@@ -4078,27 +4078,35 @@ def caddy_on(name, owner):
               "to read it.\nYour Caddyfile as it is now is kept as Caddyfile.before-ws.\n" % CADDY_OURS, flush=True)
         if not caddy_check():
             raise Err("Caddy already has a problem in its own settings (see above), so nothing was changed. Fix that first.")
-    text = old or b""
+    text, copy = old or b"", CADDY_MAIN + ".before-ws"
     example = not owner and b"The Caddyfile is an easy way" in text  # the file that comes with the package
     change = example or caddy_line() not in text
-    if change and old is not None:
-        root_copy(CADDY_MAIN, CADDY_MAIN + ".before-ws")
-    root_file(CADDY_OURS, "# Written by ws: the workspace panel.\n%s {\n\treverse_proxy 127.0.0.1:%d\n}\n" % (name, PORT))
-    if example:
-        root_file(CADDY_MAIN, b"# Your own sites can go in this file too: https://caddyserver.com/docs/caddyfile\n" + caddy_line() + b"\n")
-    elif change:
-        root_file(CADDY_MAIN, text + (b"" if text.endswith(b"\n") or not text else b"\n") + b"\n" + caddy_line() + b"\n")
-    if caddy_check():
-        return
-    if change and old is not None:
-        root_copy(CADDY_MAIN + ".before-ws", CADDY_MAIN)
+    # An empty Caddyfile next to an older copy is what a failed write leaves behind: that copy is the one to keep.
+    copied = change and old is not None and bool(text.strip() or not os.path.exists(copy))
+    if copied:
+        root_copy(CADDY_MAIN, copy)
+    try:
+        root_file(CADDY_OURS, "# Written by ws: the workspace panel.\n%s {\n\treverse_proxy 127.0.0.1:%d\n}\n" % (name, PORT))
+        if example:
+            root_file(CADDY_MAIN, b"# Your own sites can go in this file too: https://caddyserver.com/docs/caddyfile\n" + caddy_line() + b"\n")
+        elif change:
+            root_file(CADDY_MAIN, text + (b"" if text.endswith(b"\n") or not text else b"\n") + b"\n" + caddy_line() + b"\n")
+        if caddy_check():
+            return
+        why = "Caddy does not accept its settings (see above)"
+    except Err as e:
+        why = str(e)
+    if copied:
+        root_copy(copy, CADDY_MAIN)
+    elif change and old is not None:
+        root_file(CADDY_MAIN, old)
     elif change:
         as_root(["rm", "-f", CADDY_MAIN])
     if ours is not None:
         root_file(CADDY_OURS, ours)
     else:
         as_root(["rm", "-f", CADDY_OURS])
-    raise Err("Caddy does not accept its settings (see above). Your Caddyfile is back as it was.")
+    raise Err("%s. Your Caddyfile is back as it was." % why)
 
 
 def caddy_without(text):
@@ -4110,37 +4118,46 @@ def caddy_without(text):
 
 
 def caddy_off():
-    """Take our line out of the Caddyfile. When that cannot be done safely the line stays, and reads a file that says nothing."""
+    """Take the panel out of Caddy. Our file says nothing from the first step on, so Caddy only ever checks and reads
+    the state that stays. Our line leaves the Caddyfile when Caddy accepts the file without it."""
+    root_file(CADDY_OURS, CADDY_OFF)
+    if not shutil.which("caddy"):
+        return  # nothing serves it, and nothing could check a change to the Caddyfile
+    rest = caddy_cut()
+    if rest is None and not caddy_check():
+        print("Caddy does not accept its settings (see above), so it was not asked to read them again. Your Caddyfile is as it was.")
+        return
+    if not web_reload("caddy"):
+        print("Caddy did not read its settings again (see above). %s" % (
+            "The panel's file says nothing now." if rest is None else
+            "Your Caddyfile no longer names the panel. Two copies of it are kept: Caddyfile.ws-off and Caddyfile.before-ws"))
+        return
+    if rest is not None:  # a line of yours that reads *.caddy may still look for our file: then it stays, and says nothing
+        as_root(["rm", "-f", CADDY_MAIN + ".before-ws", CADDY_MAIN + ".ws-off"] + ([] if b".caddy" in rest else [CADDY_OURS]))
+
+
+def caddy_cut():
+    """Write the Caddyfile without our line. Returns what was written, or None with the file as it was."""
     try:
         text = root_read(CADDY_MAIN)
     except Err:
-        text = b""
+        return None
     rest = caddy_without(text)
-    yours = any(l.strip() and not l.lstrip().startswith(b"#") for l in rest.split(b"\n"))
-    if yours and rest != text and caddy_cut(rest):
-        return
-    root_file(CADDY_OURS, CADDY_OFF)
-    if caddy_check():
-        web_reload("caddy")
-    else:
-        print("Caddy does not accept its settings (see above), so it was not asked to read them again. Your Caddyfile is as it was.")
-
-
-def caddy_cut(rest):
-    """Write the Caddyfile without our line and have Caddy read it. False, with the file back as it was, when Caddy refuses it."""
+    if rest == text or not any(l.strip() and not l.lstrip().startswith(b"#") for l in rest.split(b"\n")):  # no sites of yours in it
+        return None
     keep = CADDY_MAIN + ".ws-off"  # the file as it is now: Caddyfile.before-ws may be older than the owner's last change
     root_copy(CADDY_MAIN, keep)
-    root_file(CADDY_MAIN, rest)
-    if not caddy_check():
-        root_copy(keep, CADDY_MAIN)
-        as_root(["rm", "-f", keep])
-        print("Caddy does not accept your Caddyfile without the panel's line (see above), so the file is back as it was.")
-        return False
-    if web_reload("caddy"):
-        as_root(["rm", "-f", CADDY_OURS, CADDY_MAIN + ".before-ws", keep])
-    else:
-        print("Caddy did not read its settings again. Your Caddyfile no longer names the panel. Two copies are kept: %s and Caddyfile.before-ws" % keep)
-    return True
+    try:
+        root_file(CADDY_MAIN, rest)
+        if caddy_check():
+            return rest
+        why = "Caddy does not accept your Caddyfile without the panel's line (see above)"
+    except Err as e:
+        why = str(e)
+    root_copy(keep, CADDY_MAIN)
+    as_root(["rm", "-f", keep])
+    print("%s, so the file is back as it was." % why)
+    return None
 
 
 def web_owner():
