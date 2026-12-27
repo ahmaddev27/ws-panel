@@ -5879,6 +5879,9 @@ def cmd_uninstall():
             autostart_set(False)
         except Err as e:  # go on removing; the two lines can be taken out by hand
             print("%s\n  Remove the lines marked '%s' yourself: crontab -e" % (e, CRON_TAG))
+            if CRON_BEFORE.exists():  # its folder is removed below
+                os.replace(str(CRON_BEFORE), str(HOME / "crontab.before-ws"))
+                print("  The copy of the table is now %s" % (HOME / "crontab.before-ws"))
     chrome_stop()
     for n in names:
         write_brief(n, gone=True)
@@ -6102,7 +6105,7 @@ def main(argv=None):
     elif a.cmd == "autostart":
         if a.state != "status":
             autostart_set(a.state == "on")
-        print("autostart is %s" % ("on" if autostart_on() else "off"))
+        print("autostart is %s" % ("on" if CRON_TAG.encode() in cron_table() else "off"))  # says why when it cannot tell
     elif a.cmd == "web":
         if a.action == "passwd":
             x = getpass.getpass("New panel password (8+ characters): ")

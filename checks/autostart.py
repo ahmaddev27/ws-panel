@@ -16,6 +16,7 @@ STAND_IN = """#!/bin/sh
 [ -n "$FAKE_WARN" ] && echo "warning: the stand-in says hello" >&2
 case "$FAKE_MODE" in
   fail) echo "crontab: cannot reach the table" >&2; exit 2 ;;
+  deny) echo "You (somebody) are not allowed to use this program (crontab)" >&2; exit 1 ;;
   slow) exec sleep 30 ;;
 esac
 case "$1" in
@@ -28,7 +29,7 @@ esac
 exit 64
 """
 
-OWN = b"MAILTO=\"\"\n# caf\xe9, not UTF-8\n0 3 * * * /usr/local/bin/backup --all\n\n*/10 * * * * php /srv/site/artisan schedule:run\n"
+OWN = b"MAILTO=\"\"\n# caf\xe9, not UTF-8\n0 3 * * * /usr/local/bin/backup --all\n\n30 4 * * 0 /usr/local/bin/weekly\r\n*/10 * * * * php /srv/site/artisan schedule:run\n"
 
 tmp = Path(tempfile.mkdtemp(prefix="ws-check-"))
 table = tmp / "table"
@@ -110,7 +111,7 @@ ws.autostart_set(False)
 ok("no final line break: the last job is kept", table.read_bytes() == OWN)
 
 # a table that cannot be read is never written
-for m in ("fail", "slow"):
+for m in ("fail", "deny", "slow"):
     for on in (True, False):
         table.write_bytes(OWN)
         n = writes()
