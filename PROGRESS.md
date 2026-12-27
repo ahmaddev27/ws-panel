@@ -12,14 +12,13 @@ Last update: 2026-12-27.
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 3 | 0 | Needs M1 |
 | M4 · Hardening | 9 | 0 | Open. Needs no server |
-| M5 · Sign-in and remembered devices | 13 | 0 | The spec is written and reviewed, and the issues are open. [#14] is first |
+| M5 · Sign-in and remembered devices | 13 | 1 | The owner accepted the spec's answers. [#14] is first |
 
 ## What comes next
 
 | Who | What |
 |---|---|
 | 👤 The owner | [#1]: a snapshot and a look at the server. Then [#2], [#3] and [#4], in this order, once [#27] and [#28] are done |
-| 👤 The owner | [#13]: six questions about sign-in. Work can start with the recommended answers |
 | 👤 The owner | [#12]: the licence of the code |
 | Claude | [#27] and [#28] first. Then M5 from [#14] on, and the rest of M4. Each change is a pull request that closes its issue |
 
@@ -107,7 +106,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 
 | Task | State | How it was checked |
 |---|---|---|
-| 👤 The owner's answers to six questions | ⬜ [#13] | |
+| 👤 The owner's answers to six questions | ✅ [#13] | The owner accepted all six recommended answers in the conversation on 2026-12-27. Nothing in the spec or in the issues had to change |
 | S1 `ws web reset` and `ws web signout` | ⬜ [#14] | |
 | S2 A signed-out device loses the Browser screen too | ⬜ [#15] | |
 | S3 The warning stays while the password alone opens the panel | ⬜ [#16] | |
@@ -130,7 +129,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 | 2026-12-26 | Everything on GitHub is in English | The owner. The Arabic handoff is in the history of `HANDOFF.md`, commit `a68ee91` |
 | 2026-12-26 | Tasks are GitHub issues under milestones. MILESTONES.md is the plan and this file is the record | The owner asked for issues. It replaces the first choice, a task list in files only |
 | 2026-12-26 | Release v2.0 is the handed-over file itself, not a new build | Claude. It is the file that its author tested, and a new build differs in its bytes (#8) |
-| 2026-12-26 | Sign-in: no code by e-mail. Face ID is the daily way in, the password with a code from an app is the spare one, and a device is remembered by its session | Proposed by Claude in the spec. The owner's answers are collected in [#13] |
+| 2026-12-26 | Sign-in: no code by e-mail. Face ID is the daily way in, the password with a code from an app is the spare one, and a device is remembered by its session | Proposed by Claude in the spec. The owner accepted it, with the six recommended answers of [#13], on 2026-12-27 |
 | 2026-12-26 | A weakness is written down in a private security advisory, and its issue says only what changes | Claude, because the repository is public |
 | 2026-12-26 | No self-hosted runner on this repository, and tests only on machines that GitHub hosts | Claude, because a pull request from a stranger would run on the owner's server |
 
@@ -145,6 +144,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 - 2026-12-26: README, HANDOFF and SECURITY in English, this file and MILESTONES.md were added. M0 is done.
 - 2026-12-27: A full read of the code, with every reported problem read again by a second reader, gave issues [#27] to
   [#30]. [#27] and [#28] come before the install.
+- 2026-12-27: The owner accepted the six recommended answers about sign-in. [#13] is closed.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
