@@ -11,16 +11,16 @@ Last update: 2026-12-27.
 | M1 · First install on a real server | 19 | 0 | Waiting for the owner. [#1] is the first step |
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 3 | 0 | Needs M1 |
-| M4 · Hardening | 9 | 0 | Open. Needs no server |
+| M4 · Hardening | 9 | 1 | Open. Needs no server |
 | M5 · Sign-in and remembered devices | 13 | 1 | The owner accepted the spec's answers. [#14] is first |
 
 ## What comes next
 
 | Who | What |
 |---|---|
-| 👤 The owner | [#1]: a snapshot and a look at the server. Then [#2], [#3] and [#4], in this order, once [#27] and [#28] are done |
+| 👤 The owner | [#1]: a snapshot and a look at the server. Then [#2], [#3] and [#4], in this order, once [#27] is done |
 | 👤 The owner | [#12]: the licence of the code |
-| Claude | [#27] and [#28] first. Then M5 from [#14] on, and the rest of M4. Each change is a pull request that closes its issue |
+| Claude | [#27] first. Then M5 from [#14] on, and the rest of M4. Each change is a pull request that closes its issue |
 
 Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 details in a private advisory.
 
@@ -96,7 +96,7 @@ Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 de
 | T4.4 The tests run in the build check | ⬜ [#11] | |
 | T4.5 🔒 The panel checks who answers on the shared browser's port | ⬜ [#26] | Read from the code by two readers. Not tried on a running system |
 | T4.6 The owner's Caddyfile is copied, never passed through a text | ⬜ [#27] | Read from the code by three readers. Not tried on a running system |
-| T4.7 Autostart never writes a cron table that it could not read | ⬜ [#28] | Read from the code by three readers. Not tried on a running system |
+| T4.7 Autostart never writes a cron table that it could not read | ✅ [#28] | `checks/autostart.py`: a stand-in `crontab` that warns, fails, hangs or refuses to write, on GitHub's machines with Python 3.8 and 3.13. Not tried with a real cron |
 | T4.8 "Download as zip" checks the size and the free room | ⬜ [#29] | Read from the code by three readers. Not tried on a running system |
 | T4.9 Saving in the editor keeps the file's owner and group | ⬜ [#30] | Read from the code by three readers. Not tried on a running system |
 
@@ -145,6 +145,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 - 2026-12-27: A full read of the code, with every reported problem read again by a second reader, gave issues [#27] to
   [#30]. [#27] and [#28] come before the install.
 - 2026-12-27: The owner accepted the six recommended answers about sign-in. [#13] is closed.
+- 2026-12-27: Autostart reads the cron table before it writes it, and keeps a copy ([#28]). `checks/` holds checks that
+  are safe to run anywhere; the build check runs them.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2

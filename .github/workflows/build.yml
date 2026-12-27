@@ -75,3 +75,5 @@ jobs:
       - uses: actions/checkout@v7
       - run: python -m py_compile src/ws.py
       - run: python src/ws.py help
+      # A stand-in crontab in a temp folder: no cron table is touched.
+      - run: python checks/autostart.py

@@ -154,6 +154,24 @@ def sh(cmd, cwd=None, env=None, timeout=60, input=None):
         return 126, "%s: %s" % (cmd[0], e)
 
 
+def run_apart(cmd, timeout=60, input=None):
+    """Run a command and keep its error output apart. Returns (code, output in bytes, error text).
+
+    For a text that goes back into one of the owner's own files: sh() would mix a warning into it,
+    and would change bytes that are not UTF-8."""
+    try:
+        p = subprocess.run(
+            [str(c) for c in cmd], input=input, stdin=None if input is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, env=dict(os.environ, LC_ALL="C"))
+        return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace").strip()
+    except FileNotFoundError:
+        return 127, b"", "%s: command not found" % cmd[0]
+    except subprocess.TimeoutExpired:
+        return 124, b"", "no answer after %s seconds" % timeout
+    except OSError as e:
+        return 126, b"", "%s: %s" % (cmd[0], e)
+
+
 def stream(cmd, out, cwd=None, env=None, timeout=900):
     """Run a command and pass its output to out(line) as it arrives."""
     try:
@@ -196,8 +214,8 @@ def read_json(path, default):
 def write_private(path, text, mode=0o600):
     tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text)
+    with os.fdopen(fd, "wb") as f:
+        f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
     os.replace(tmp, str(path))
 
 
@@ -2576,28 +2594,58 @@ def metrics_add():
 CRON_TAG = "# ws-managed"
 
 
-def cron_lines():
-    rc, out = sh(["crontab", "-l"], timeout=10)
-    return out.splitlines() if rc == 0 else []
+CRON_BEFORE = WS_HOME / "crontab.before"
+
+
+def cron_table():
+    """The user's cron table in bytes, empty when there is none.
+
+    Raises when it could not be read: a table that was not read must never be written back,
+    or the owner's other jobs are gone."""
+    rc, out, err = run_apart(["crontab", "-l"], timeout=10)
+    if rc == 0:
+        return out
+    if rc == 1 and "no crontab for" in err:
+        return b""
+    why = err or "exit %d" % rc
+    raise Err("Could not read the cron table, so nothing was changed: %s" % why,
+              "ما قدرت أقرأ جدول cron، فما غيّرت إشي: %s" % why)
 
 
 def autostart_on():
-    return any(CRON_TAG in l for l in cron_lines())
+    try:
+        return CRON_TAG.encode() in cron_table()
+    except Err:
+        return False  # shown as off; turning it on or off says why
 
 
 def autostart_set(on):
     if not shutil.which("crontab"):
         raise Err("cron is not installed (sudo apt install -y cron)", "cron مش منزّل على السيرفر: sudo apt install -y cron")
-    keep = [l for l in cron_lines() if CRON_TAG not in l]
+    was = cron_table()
+    keep = [l for l in was.split(b"\n") if CRON_TAG.encode() not in l]
+    if keep and not keep[-1]:
+        keep.pop()  # what follows the last line break is not a line
     if on:
         pre = "".join("%s=%s " % (k, shlex.quote(os.environ[k])) for k in ("WS_HOME", "WS_ROOT", "WS_BIND")
                       if os.environ.get(k))
         me = "%s%s %s" % (pre, shlex.quote(sys.executable or "python3"), shlex.quote(str(SELF)))
-        keep.append("@reboot sleep 20; %s up >/dev/null 2>&1 %s" % (me, CRON_TAG))
-        keep.append("*/5 * * * * %s watch >/dev/null 2>&1 %s" % (me, CRON_TAG))
-    rc, out = sh(["crontab", "-"], input="\n".join(keep) + "\n" if keep else "", timeout=10)
+        keep.append(os.fsencode("@reboot sleep 20; %s up >/dev/null 2>&1 %s" % (me, CRON_TAG)))
+        keep.append(os.fsencode("*/5 * * * * %s watch >/dev/null 2>&1 %s" % (me, CRON_TAG)))
+    new = b"".join(l + b"\n" for l in keep)
+    if new == was:
+        return
+    if was:
+        WS_HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write_private(CRON_BEFORE, was)
+    rc, out, err = run_apart(["crontab", "-"], timeout=10, input=new)
     if rc != 0:
-        raise Err("Could not update crontab: %s" % out.strip(), "ما قدرت أعدّل cron: %s" % out.strip())
+        why = err or "exit %d" % rc
+        en, ar = "Could not update the cron table: %s" % why, "ما قدرت أعدّل جدول cron: %s" % why
+        if was:
+            en += ". The table as it was is kept in %s" % CRON_BEFORE
+            ar += ". الجدول زي ما كان محفوظ في %s" % CRON_BEFORE
+        raise Err(en, ar)
 
 
 # ------------------------------------------------------------------- doctor
@@ -5763,7 +5811,10 @@ def cmd_setup():
                 print(e)
     if shutil.which("crontab") and not autostart_on() and \
             ask_yes("Start everything by itself after a reboot, and check on it every 5 minutes?"):
-        autostart_set(True)
+        try:
+            autostart_set(True)
+        except Err as e:  # the rest of the setup does not depend on it
+            print("%s\n  Later: ws autostart on" % e)
     ROOT.mkdir(mode=0o750, parents=True, exist_ok=True)  # not for the server's other users
     ssh_key(create=True)
     if "web" not in win_map().get(PANEL, {}):  # keep clear of whatever else runs on this server
@@ -5824,7 +5875,13 @@ def cmd_uninstall():
     if read_json(PANEL_CFG, {}).get("url") or any(os.path.exists(x) for x in ("/etc/caddy/ws.caddy", APACHE_SPOT) + NGINX_SPOTS):
         domain_off()
     if shutil.which("crontab"):
-        autostart_set(False)
+        try:
+            autostart_set(False)
+        except Err as e:  # go on removing; the two lines can be taken out by hand
+            print("%s\n  Remove the lines marked '%s' yourself: crontab -e" % (e, CRON_TAG))
+            if CRON_BEFORE.exists():  # its folder is removed below
+                os.replace(str(CRON_BEFORE), str(HOME / "crontab.before-ws"))
+                print("  The copy of the table is now %s" % (HOME / "crontab.before-ws"))
     chrome_stop()
     for n in names:
         write_brief(n, gone=True)
@@ -6048,7 +6105,7 @@ def main(argv=None):
     elif a.cmd == "autostart":
         if a.state != "status":
             autostart_set(a.state == "on")
-        print("autostart is %s" % ("on" if autostart_on() else "off"))
+        print("autostart is %s" % ("on" if CRON_TAG.encode() in cron_table() else "off"))  # says why when it cannot tell
     elif a.cmd == "web":
         if a.action == "passwd":
             x = getpass.getpass("New panel password (8+ characters): ")
