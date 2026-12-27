@@ -3,7 +3,7 @@
 Where each task of [MILESTONES.md](MILESTONES.md) stands, and how the finished ones were checked. A row is set in the same
 commit that finishes its task.
 
-Last update: 2026-12-26.
+Last update: 2026-12-27.
 
 | Milestone | Tasks | Done | State |
 |---|---|---|---|
@@ -11,17 +11,17 @@ Last update: 2026-12-26.
 | M1 · First install on a real server | 19 | 0 | Waiting for the owner. [#1] is the first step |
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 3 | 0 | Needs M1 |
-| M4 · Hardening | 5 | 0 | Open. Needs no server |
+| M4 · Hardening | 9 | 0 | Open. Needs no server |
 | M5 · Sign-in and remembered devices | 13 | 0 | The spec is written and reviewed, and the issues are open. [#14] is first |
 
 ## What comes next
 
 | Who | What |
 |---|---|
-| 👤 The owner | [#1]: a snapshot and a look at the server. Then [#2], [#3] and [#4], in this order |
+| 👤 The owner | [#1]: a snapshot and a look at the server. Then [#2], [#3] and [#4], in this order, once [#27] and [#28] are done |
 | 👤 The owner | [#13]: six questions about sign-in. Work can start with the recommended answers |
 | 👤 The owner | [#12]: the licence of the code |
-| Claude | M5 from [#14] on, and M4. Each change is a pull request that closes its issue |
+| Claude | [#27] and [#28] first. Then M5 from [#14] on, and the rest of M4. Each change is a pull request that closes its issue |
 
 Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 details in a private advisory.
 
@@ -38,7 +38,7 @@ Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 de
 | T0.7 A build check | ✅ 2026-12-26 | [Run 51950346543](https://github.com/ahmaddev27/ws-panel/actions/runs/51950346543) on `fcf8b0c`: Build, Python 3.8 and Python 3.13 are green |
 | T0.8 The documents, in English | ✅ 2026-12-26 | A second reader compared the English HANDOFF with the Arabic original: a faithful translation. Four readers reviewed the sign-in spec, and each of their 71 findings was checked against the code before the spec was revised |
 | T0.9 Release v2.0 | ✅ 2026-12-26 | Tag `v2.0` on `a68ee91`. Both files were downloaded again from the release, and `sha256sum -c` printed `ws.py: OK` (1,167,366 bytes) |
-| T0.10 Labels, milestones, issues, private reporting | ✅ 2026-12-26 | 7 labels, 5 milestones, issues [#1] to [#26], private reporting of weaknesses on, and four draft advisories |
+| T0.10 Labels, milestones, issues, private reporting | ✅ 2026-12-26 | 7 labels of the project, 5 milestones, issues [#1] to [#26], private reporting of weaknesses on, and four draft advisories |
 
 ## M1 · First install on a real server
 
@@ -96,6 +96,10 @@ Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 de
 | T4.3 The page starts in the phone's language | ⬜ [#10] | |
 | T4.4 The tests run in the build check | ⬜ [#11] | |
 | T4.5 🔒 The panel checks who answers on the shared browser's port | ⬜ [#26] | Read from the code by two readers. Not tried on a running system |
+| T4.6 The owner's Caddyfile is copied, never passed through a text | ⬜ [#27] | Read from the code by three readers. Not tried on a running system |
+| T4.7 Autostart never writes a cron table that it could not read | ⬜ [#28] | Read from the code by three readers. Not tried on a running system |
+| T4.8 "Download as zip" checks the size and the free room | ⬜ [#29] | Read from the code by three readers. Not tried on a running system |
+| T4.9 Saving in the editor keeps the file's owner and group | ⬜ [#30] | Read from the code by three readers. Not tried on a running system |
 
 ## M5 · Sign-in and remembered devices
 
@@ -139,6 +143,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 - 2026-12-26: The sign-in spec was written, reviewed by four readers and revised. Issues [#13] to [#26] and four private
   advisories were created.
 - 2026-12-26: README, HANDOFF and SECURITY in English, this file and MILESTONES.md were added. M0 is done.
+- 2026-12-27: A full read of the code, with every reported problem read again by a second reader, gave issues [#27] to
+  [#30]. [#27] and [#28] come before the install.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
@@ -166,3 +172,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 [#24]: https://github.com/ahmaddev27/ws-panel/issues/24
 [#25]: https://github.com/ahmaddev27/ws-panel/issues/25
 [#26]: https://github.com/ahmaddev27/ws-panel/issues/26
+[#27]: https://github.com/ahmaddev27/ws-panel/issues/27
+[#28]: https://github.com/ahmaddev27/ws-panel/issues/28
+[#29]: https://github.com/ahmaddev27/ws-panel/issues/29
+[#30]: https://github.com/ahmaddev27/ws-panel/issues/30

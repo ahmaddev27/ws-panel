@@ -65,7 +65,7 @@ Read from the code and checked by independent reviewers. Nothing here was measur
 4. **Nobody is told about a sign-in.**
 5. **No way back over SSH when the phone and the spare codes are both lost.** `ws web passwd` leaves the code from an app
    on, so the password door stays shut, and a lost phone's passkey stays valid.
-6. **An open Browser screen is checked only when it opens** (5357-5361, 3412-3433). Ending a session does not close it.
+6. **An open Browser screen is checked only when it opens** (5357-5361, 3412-3432). Ending a session does not close it.
 7. **"Sign out" shows the sign-in form even when the request never reached the server** (`src/ui/apps/settings.jsx:15`).
    On a weak connection the device stays signed in while the page says it is out.
 8. **Wrong codes are counted for each address only**, and the limits on wrong attempts also stand in the way of a valid
@@ -208,7 +208,7 @@ The sign-in form gets a box "Not my device". Both ways of signing in send it (`g
 - The page shows the sign-in form only when `/api/logout` answered 200 or 401. On anything else the device stays signed in
   and the page says so.
 - **The Browser screen.** `Handler.viewer` (5459-5465) gives the `Viewer` the id of its session: `Viewer(wire, sid)` with
-  `token_id(self.token())`. `Viewer.serve` (3412-3433) starts one more small thread that reads `panel.json` every 10 seconds
+  `token_id(self.token())`. `Viewer.serve` (3412-3432) starts one more small thread that reads `panel.json` every 10 seconds
   and calls `self.wire.close()` (3035-3039) when `sessions[sid]` is missing or past; `serve` then ends through its own
   `finally`. The check reads the file, because `ws web passwd`, `ws web signout` and `ws web reset` run in another process.
   It does not renew the session. In the page, the Browser screen reopens its socket today even while the page is hidden

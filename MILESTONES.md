@@ -15,12 +15,13 @@ grouped by milestone.
 | [M1](#m1--first-install-on-a-real-server) · First install on a real server | The panel runs next to the live site, with its own address and https, and the owner signs in with Face ID | [#1] [#2] [#3] [#4] |
 | [M2](#m2--tried-for-real) · Tried for real | Everything that was tried only on a test server has been tried once for real | [#5] |
 | [M3](#m3--developing-from-the-panel) · Developing from the panel | A change goes from an issue to the running panel, from inside the panel | [#6] [#7] |
-| [M4](#m4--hardening) · Hardening | Releases that anyone can reproduce, a build on Windows, the tests on GitHub, and what reviews of the code find | [#8] [#9] [#10] [#11] [#26] |
+| [M4](#m4--hardening) · Hardening | Releases that anyone can reproduce, a build on Windows, the tests on GitHub, and what reviews of the code find | [#8] [#9] [#10] [#11] [#26] to [#30] |
 | [M5](#m5--sign-in-and-remembered-devices) · Sign-in and remembered devices | A device stays signed in while it is used, the owner sees and ends sessions, and there is a way back over SSH | [#13] to [#25] |
 
 ## The order
 
-1. **M1 is first, and it is the owner's.** Nothing else reaches a real server before it.
+1. **M1 is first, and it is the owner's.** Nothing else reaches a real server before it. One exception: [#27] and [#28]
+   change how the panel writes the owner's own Caddyfile and cron table. They come before the install, [#2] and [#3].
 2. **M2 happens along the way:** most of its lines are ticked while M1 is done and the panel is used.
 3. **M3 needs M1.** After it, a change is made from inside the panel.
 4. **M4 and M5 are work on the code.** They need no server, so they can start now. What they change reaches the owner's
@@ -116,6 +117,10 @@ for real yet (HANDOFF.md, section 10). One issue holds the list: [#5]. A line th
 | T4.3 | The page starts in the phone's language | A browser set to Arabic, with nothing saved, opens the sign-in page in Arabic | [#10] |
 | T4.4 | The tests run in the build check | A pull request shows the result of `test/all.sh` and `test/door1.py`, on a machine that GitHub hosts and throws away | [#11] |
 | T4.5 🔒 | The panel checks who answers on the shared browser's port | The check that the advisory names passes, and `test/browser1.py` and `test/mcp1.py` still pass | [#26] |
+| T4.6 | `ws domain` never passes the owner's Caddyfile through a text that can hold other output | With a `sudo` that prints a warning on every call, the Caddyfile and its copy stay byte for byte what they were, and a refused file is given back unchanged | [#27] |
+| T4.7 | Autostart never writes a cron table that it could not read first | The owner's own cron jobs survive autostart on and off, and a `crontab` that fails changes nothing | [#28] |
+| T4.8 | "Download as zip" checks the size and the free room | A folder above the limit is refused with a message, and nothing is left in the temp folder | [#29] |
+| T4.9 | Saving in the editor keeps the file's owner and group | A file with another group has the same owner, group and mode after a save | [#30] |
 
 What a review of the code finds is added here as a task. A weakness gets a private advisory first ([SECURITY.md](SECURITY.md)).
 
@@ -197,3 +202,7 @@ Nothing here needs a milestone to be undone. On the server, as the user `dev`:
 [#24]: https://github.com/ahmaddev27/ws-panel/issues/24
 [#25]: https://github.com/ahmaddev27/ws-panel/issues/25
 [#26]: https://github.com/ahmaddev27/ws-panel/issues/26
+[#27]: https://github.com/ahmaddev27/ws-panel/issues/27
+[#28]: https://github.com/ahmaddev27/ws-panel/issues/28
+[#29]: https://github.com/ahmaddev27/ws-panel/issues/29
+[#30]: https://github.com/ahmaddev27/ws-panel/issues/30
