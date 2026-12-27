@@ -8,7 +8,7 @@ the same server that runs your live site, and it is built so that it does not to
 
 | | |
 |---|---|
-| **Version** | 2.0 |
+| **Version** | 2.0.1 |
 | **State** | The code is ready and was tested on a throwaway server. It has not been installed on a real server yet |
 | **Plan** | [MILESTONES.md](MILESTONES.md) |
 | **Where things stand** | [PROGRESS.md](PROGRESS.md) |

@@ -64,7 +64,7 @@ import zipfile
 from collections import OrderedDict
 from pathlib import Path
 
-VERSION = "2.0"
+VERSION = "2.0.1"
 HOME = Path(os.path.expanduser("~"))
 WS_HOME = Path(os.environ.get("WS_HOME") or HOME / ".ws")
 ROOT = Path(os.environ.get("WS_ROOT") or HOME / "projects")
