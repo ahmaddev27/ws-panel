@@ -45,10 +45,16 @@ jobs:
       - name: Lint
         run: |
           python3 -m pip install --quiet pyflakes
-          python3 -m pyflakes src/ws.py pack.py src/demo/page.py
+          python3 -m pyflakes src/ws.py pack.py src/demo/page.py checks
 
       - name: The packed file starts and lists its commands
         run: python3 dist/ws.py help
+
+      # As a user who is not root. Stand-ins in a temp folder: nothing of the machine is touched.
+      - name: Checks
+        run: |
+          python3 checks/autostart.py
+          python3 checks/caddyfile.py
 
       - name: Checksum
         run: cd dist && sha256sum ws.py | tee ws.py.sha256
@@ -77,3 +83,4 @@ jobs:
       - run: python src/ws.py help
       # A stand-in crontab in a temp folder: no cron table is touched.
       - run: python checks/autostart.py
+      - run: python checks/caddyfile.py

@@ -4023,7 +4023,7 @@ def as_root(cmd, text=None):
         argv = ["bash", "-c", "set -o pipefail\n" + ("sudo() { \"$@\"; }\n" if root else "") + APT_SAFE + cmd]
     else:
         argv = ([] if root else ["sudo"]) + cmd
-    return subprocess.run(argv, input=text.encode() if text is not None else None, stdout=subprocess.DEVNULL if text is not None else None).returncode == 0
+    return subprocess.run(argv, input=(text if isinstance(text, bytes) else text.encode()) if text is not None else None, stdout=subprocess.DEVNULL if text is not None else None).returncode == 0
 
 
 def root_out(cmd):
@@ -4040,6 +4040,124 @@ def web_reload(prog):
 def root_file(path, text):
     if not as_root(["tee", path], text):
         raise Err("Could not write %s" % path)
+
+
+def root_read(path):
+    """The bytes of a file that may need root to read, and nothing else: no warning of sudo can get into them."""
+    rc, out, err = run_apart(([] if os.geteuid() == 0 else ["sudo"]) + ["cat", path])
+    if rc:
+        raise Err("Could not read %s, so nothing was changed: %s" % (path, err or "exit %d" % rc))
+    return out
+
+
+def root_copy(src, dst):
+    """A copy made by the system, with owner, mode and times. What is in the file never passes through this program."""
+    if not as_root(["cp", "-p", src, dst]):
+        raise Err("Could not copy %s to %s" % (src, dst))
+
+
+CADDY_MAIN, CADDY_OURS = "/etc/caddy/Caddyfile", "/etc/caddy/ws.caddy"
+CADDY_OFF = "# Written by ws: the panel is off the internet.\n"
+
+
+def caddy_line():
+    """The one line of ours in the owner's Caddyfile."""
+    return b"import " + CADDY_OURS.encode()
+
+
+def caddy_check():
+    return as_root(["caddy", "validate", "--config", CADDY_MAIN, "--adapter", "caddyfile"])
+
+
+def caddy_on(name, owner):
+    """Give the panel its own file and one line in the Caddyfile to read it. When a write fails or Caddy refuses the result, both go back."""
+    old = root_read(CADDY_MAIN) if os.path.exists(CADDY_MAIN) else None
+    ours = root_read(CADDY_OURS) if os.path.exists(CADDY_OURS) else None
+    if owner:
+        print("\nCaddy already serves your sites here. The panel gets its own file, %s, and one line at the end of your Caddyfile "
+              "to read it.\nYour Caddyfile as it is now is kept as Caddyfile.before-ws.\n" % CADDY_OURS, flush=True)
+        if not caddy_check():
+            raise Err("Caddy already has a problem in its own settings (see above), so nothing was changed. Fix that first.")
+    text, copy = old or b"", CADDY_MAIN + ".before-ws"
+    example = not owner and b"The Caddyfile is an easy way" in text  # the file that comes with the package
+    change = example or caddy_line() not in text
+    # An empty Caddyfile next to an older copy is what a failed write leaves behind: that copy is the one to keep.
+    copied = change and old is not None and bool(text.strip() or not os.path.exists(copy))
+    if copied:
+        root_copy(CADDY_MAIN, copy)
+    try:
+        root_file(CADDY_OURS, "# Written by ws: the workspace panel.\n%s {\n\treverse_proxy 127.0.0.1:%d\n}\n" % (name, PORT))
+        if example:
+            root_file(CADDY_MAIN, b"# Your own sites can go in this file too: https://caddyserver.com/docs/caddyfile\n" + caddy_line() + b"\n")
+        elif change:
+            root_file(CADDY_MAIN, text + (b"" if text.endswith(b"\n") or not text else b"\n") + b"\n" + caddy_line() + b"\n")
+        if caddy_check():
+            return
+        why = "Caddy does not accept its settings (see above)"
+    except Err as e:
+        why = str(e)
+    if copied:
+        root_copy(copy, CADDY_MAIN)
+    elif change and old is not None:
+        root_file(CADDY_MAIN, old)
+    elif change:
+        as_root(["rm", "-f", CADDY_MAIN])
+    if ours is not None:
+        root_file(CADDY_OURS, ours)
+    else:
+        as_root(["rm", "-f", CADDY_OURS])
+    raise Err("%s. Your Caddyfile is back as it was." % why)
+
+
+def caddy_without(text):
+    """The Caddyfile without our line. Everything else stays byte for byte."""
+    added = b"\n" + caddy_line() + b"\n"  # as caddy_on puts it after the owner's last line
+    if text.endswith(b"\n" + added):
+        return text[:-len(added)]
+    return b"\n".join(l for l in text.split(b"\n") if l.strip() != caddy_line())
+
+
+def caddy_off():
+    """Take the panel out of Caddy. Our file says nothing from the first step on, so Caddy only ever checks and reads
+    the state that stays. Our line leaves the Caddyfile when Caddy accepts the file without it."""
+    root_file(CADDY_OURS, CADDY_OFF)
+    if not shutil.which("caddy"):
+        return  # nothing serves it, and nothing could check a change to the Caddyfile
+    rest = caddy_cut()
+    if rest is None and not caddy_check():
+        print("Caddy does not accept its settings (see above), so it was not asked to read them again. Your Caddyfile is as it was.")
+        return
+    if not web_reload("caddy"):
+        print("Caddy did not read its settings again (see above). %s" % (
+            "The panel's file says nothing now." if rest is None else
+            "Your Caddyfile no longer names the panel. Two copies of it are kept: Caddyfile.ws-off and Caddyfile.before-ws"))
+        return
+    if rest is not None:  # a line of yours that reads *.caddy may still look for our file: then it stays, and says nothing
+        as_root(["rm", "-f", CADDY_MAIN + ".before-ws", CADDY_MAIN + ".ws-off"] + ([] if b".caddy" in rest else [CADDY_OURS]))
+
+
+def caddy_cut():
+    """Write the Caddyfile without our line. Returns what was written, or None with the file as it was."""
+    try:
+        text = root_read(CADDY_MAIN)
+    except Err:
+        return None
+    rest = caddy_without(text)
+    if rest == text or not any(l.strip() and not l.lstrip().startswith(b"#") for l in rest.split(b"\n")):  # no sites of yours in it
+        return None
+    keep = CADDY_MAIN + ".ws-off"  # the file as it is now: Caddyfile.before-ws may be older than the owner's last change
+    root_copy(CADDY_MAIN, keep)
+    try:
+        root_file(CADDY_MAIN, rest)
+        if caddy_check():
+            return rest
+        why = "Caddy does not accept your Caddyfile without the panel's line (see above)"
+    except Err as e:
+        why = str(e)
+    root_copy(keep, CADDY_MAIN)
+    as_root(["rm", "-f", keep])
+    print("%s, so the file is back as it was." % why)
+    return None
 
 
 def web_owner():
@@ -4353,29 +4471,11 @@ def cmd_domain(name):
             as_root(["firewall-cmd"] + keep + ["--add-service=http", "--add-service=https"])
     owner = web_owner()
     if owner in ("", "caddy"):
-        main = "/etc/caddy/Caddyfile"
-        check = ["caddy", "validate", "--config", main, "--adapter", "caddyfile"]
         if not shutil.which("caddy"):
             print("\nInstalling Caddy, the web server that gets the certificate and renews it ...\n", flush=True)
             if not shutil.which("apt-get") or not as_root(CADDY):
                 raise Err("Caddy was not installed. How to add it by hand: https://caddyserver.com/docs/install")
-        rc, old = root_out(["cat", main]) if os.path.exists(main) else (0, "")
-        if rc:
-            raise Err("Could not read %s, so nothing was changed." % main)
-        if owner:
-            print("\nCaddy already serves your sites here. The panel gets its own file, /etc/caddy/ws.caddy, and one line at the end of your Caddyfile "
-                  "to read it.\nYour Caddyfile as it is now is kept as Caddyfile.before-ws.\n", flush=True)
-            if not as_root(check):
-                raise Err("Caddy already has a problem in its own settings (see above), so nothing was changed. Fix that first.")
-        root_file("/etc/caddy/ws.caddy", "# Written by ws: the workspace panel.\n%s {\n\treverse_proxy 127.0.0.1:%d\n}\n" % (name, PORT))
-        if not owner and "The Caddyfile is an easy way" in old:  # the example that comes with the package
-            root_file(main, "# Your own sites can go in this file too: https://caddyserver.com/docs/caddyfile\nimport /etc/caddy/ws.caddy\n")
-        elif "import /etc/caddy/ws.caddy" not in old:
-            root_file(main + ".before-ws", old)
-            root_file(main, old.rstrip("\n") + "\n\nimport /etc/caddy/ws.caddy\n")
-        if not as_root(check):
-            root_file(main, old)
-            raise Err("Caddy does not accept its settings (see above). Your Caddyfile is back as it was.")
+        caddy_on(name, owner)
         if os.path.isdir("/run/systemd/system"):
             as_root(["systemctl", "enable", "--now", "caddy"])
         web_reload("caddy")
@@ -4425,16 +4525,8 @@ def domain_off():
     """Take the panel off the internet again. Your other sites stay as they are."""
     if os.geteuid() != 0 and subprocess.call(["sudo", "-v"]) != 0:
         raise Err("This needs a user that may use sudo")
-    if os.path.exists("/etc/caddy/ws.caddy"):
-        main = "/etc/caddy/Caddyfile"
-        rc, text = root_out(["cat", main])
-        rest = "\n".join(l for l in text.splitlines() if l.strip() != "import /etc/caddy/ws.caddy").rstrip("\n") + "\n"
-        if rc == 0 and any(l.strip() and not l.lstrip().startswith("#") for l in rest.splitlines()):  # your sites are in it: give the file back as it was
-            root_file(main, rest)
-            as_root(["rm", "-f", "/etc/caddy/ws.caddy", main + ".before-ws"])
-        else:
-            root_file("/etc/caddy/ws.caddy", "# Written by ws: the panel is off the internet.\n")
-        web_reload("caddy")
+    if os.path.exists(CADDY_OURS):
+        caddy_off()
     web_out()
     with locked("panel"):
         c = read_json(PANEL_CFG, {})
@@ -5872,7 +5964,7 @@ def cmd_uninstall():
           "It closes %d project session%s. Your projects stay in %s, and nothing else on this server is changed.\n" % (len(names), "" if len(names) == 1 else "s", ROOT))
     if not ask_yes("Remove it?", default=False):
         return 1
-    if read_json(PANEL_CFG, {}).get("url") or any(os.path.exists(x) for x in ("/etc/caddy/ws.caddy", APACHE_SPOT) + NGINX_SPOTS):
+    if read_json(PANEL_CFG, {}).get("url") or any(os.path.exists(x) for x in (CADDY_OURS, APACHE_SPOT) + NGINX_SPOTS):
         domain_off()
     if shutil.which("crontab"):
         try:
