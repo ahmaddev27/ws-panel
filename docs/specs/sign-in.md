@@ -540,7 +540,7 @@ Steps 3 to 7 go into the README with the first issue, steps 1 and 2 with the iss
 
 ## Decisions for the owner
 
-Work can start with the recommended answers. Each one can be changed later with a small change.
+The owner accepted every recommended answer on 2026-12-27. Each one can still be changed later with a small change.
 
 1. **How long may a device stay signed in?** Recommended: 30 days without use, 90 days at most. With Face ID that costs one
    touch about four times a year for each device.
@@ -555,7 +555,8 @@ Work can start with the recommended answers. Each one can be changed later with 
 5. **Later: turn the password off completely?** Once both the phone and the computer have Face ID, the password could stop
    opening the panel at all, with `ws web reset` as the only way back. It is the only thing that fully stops guessing and
    fake pages. Recommended: decide after a month of using Face ID on both.
-6. **Two Arabic lines have a second wording** (under the table in [The page](#the-page)). Which reads better to you?
+6. **Two Arabic lines have a second wording** (under the table in [The page](#the-page)). Decided: the wording in the
+   table stays.
 
 ## Test plan
 
