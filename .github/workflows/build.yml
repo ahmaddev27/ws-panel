@@ -55,6 +55,7 @@ jobs:
         run: |
           python3 checks/autostart.py
           python3 checks/caddyfile.py
+          python3 checks/issues.py
 
       - name: Checksum
         run: cd dist && sha256sum ws.py | tee ws.py.sha256
@@ -84,3 +85,5 @@ jobs:
       # A stand-in crontab in a temp folder: no cron table is touched.
       - run: python checks/autostart.py
       - run: python checks/caddyfile.py
+      # Stand-ins for gh and git in a temp folder: GitHub is not reached.
+      - run: python checks/issues.py
