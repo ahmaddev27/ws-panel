@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.mjs && python3 pack.py"
+    "build": "node build.mjs"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "6.20.4",
