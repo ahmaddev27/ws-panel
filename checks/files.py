@@ -7,6 +7,7 @@ system. What cannot be arranged here (a file of another user, a refused chown, a
 import collections
 import contextlib
 import errno
+import gc
 import importlib.util
 import io
 import os
@@ -45,7 +46,7 @@ def patched(owner, name, new):
 
 def made(name, mode=0o640):
     p = tmp / name
-    p.write_text("old\n")
+    p.write_bytes(b"old\n")
     os.chmod(str(p), mode)
     return p
 
@@ -126,6 +127,69 @@ for name, who in (("another-owner", (4321, os.getegid())), ("another-group", (os
         ok("%s, chown refused: written in place" % name, not saved(p))
     ok("%s, chown refused: the mode stays" % name, facts(p)[2] == 0o640)
 
+# ---- in place, with a text of another length
+def in_place(p, text="new\n"):
+    with owned_by(p, 4321, os.getegid()), patched(os, "chown", refused):
+        ws.fs_write(str(p), text, "")
+
+
+def refusal(fn, *a):
+    try:
+        fn(*a)
+    except ws.Err as e:
+        return e
+
+
+for name, text in (("longer", "a longer text than before\n"), ("shorter", "n\n")):
+    p = made(name)
+    in_place(p, text)
+    ok("in place, %s: exactly the new text" % name, p.read_text() == text)
+
+
+def no_room(*a):
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+if hasattr(os, "posix_fallocate"):
+    p = made("full")
+
+    def part_reserved(fd, start, size):
+        os.ftruncate(fd, size)  # a reservation that got part of the way
+        no_room()
+
+    with patched(os, "posix_fallocate", part_reserved):
+        e = refusal(in_place, p, "a longer text than before\n")
+    ok("in place on a full disk: refused in both languages", e is not None and str(e) != e.ar)
+    ok("in place on a full disk: the old text and length stay", p.read_bytes() == b"old\n")
+
+
+def locked_file(path, mode="r", *a, **kw):
+    if mode == "r+b":
+        raise PermissionError(errno.EACCES, "Permission denied")
+    return open(path, mode, *a, **kw)
+
+
+ws.open = locked_file  # root may open anything, so the refusal is patched in
+p = made("read-only")
+e = refusal(in_place, p)
+ok("a read-only file of another user: says so in both languages",
+   e is not None and "another user" in str(e) and "مستخدم ثاني" in e.ar and p.read_text() == "old\n")
+del ws.open
+
+# ---- the new file cannot be written
+p = made("no-room")
+
+
+def full_file(fd, *a):
+    os.close(fd)
+    no_room()
+
+
+with patched(os, "fdopen", full_file):
+    e = refusal(ws.fs_write, str(p), "new\n", "")
+ok("the disk fills while writing: refused, the old file stays", e is not None and p.read_text() == "old\n")
+ok("the disk fills while writing: no temporary file is left", not list(tmp.glob(".*.tmp")))
+
 # ---- a new file
 p = tmp / "fresh"
 ws.fs_write(str(p), "hi\n", "")
@@ -161,7 +225,7 @@ def download(p, **q):
     try:
         ws.Handler.zip(me, dict(q, path=str(p)))
     except ws.Err as e:
-        got.error = e
+        got.error = e.with_traceback(None)  # a kept traceback keeps the archive object alive
     return got
 
 
@@ -169,8 +233,8 @@ def left():
     return sorted(x.name for x in temp.iterdir())
 
 
-def room(free):
-    return patched(shutil, "disk_usage", lambda path: Usage(free, 0, free))  # a real disk cannot be filled here
+def room(free, total=1 << 40):
+    return patched(shutil, "disk_usage", lambda path: Usage(total, total - free, free))  # a real disk cannot be filled here
 
 
 small = folder("small", a=10, b=20)
@@ -197,6 +261,27 @@ with room(ws.ZIP_MARGIN + need - 1):
 with room(ws.ZIP_MARGIN + need):
     ok("just enough room: it downloads", download(big).names == ["big/a", "big/b"])
 
+with room(64 << 20, total=64 << 20):
+    ok("a small temp filesystem still packs a small folder", download(small).names == ["small/a", "small/b"])
+    huge = folder("over-quarter", a=49 << 20)
+    ok("a small temp filesystem keeps a quarter free", download(huge).error is not None and left() == [])
+
+growing = folder("growing", log=1000)
+real_fits = ws.zip_fits
+
+
+def grows(total):
+    real_fits(total)
+    with open(str(growing / "log"), "ab") as h:
+        h.write(b"x" * 100000)
+
+
+with room(1 << 39), patched(ws, "zip_fits", grows):
+    packed = []
+    me = types.SimpleNamespace(send_file=lambda path, *a: packed.append(zipfile.ZipFile(io.BytesIO(path.read_bytes())).read("growing/log")))
+    ws.Handler.zip(me, {"path": str(growing)})
+ok("a file that grows while packing: only the measured size goes in", packed == [b"\0" * 1000])
+
 with room(1 << 40):
     made_one = []
     with patched(tempfile, "mkstemp", lambda **kw: made_one.append(kw)):
@@ -219,27 +304,29 @@ def full_disk(*a, **kw):
 
 
 writes = []
-with room(1 << 40), patched(shutil, "copyfileobj", full_disk):
+with room(1 << 40), patched(zipfile._ZipWriteFile, "write", full_disk):
     d = download(small)
 ok("no space while writing: refused in both languages", d.error is not None and str(d.error) != d.error.ar)
 ok("no space: the walk stops at the first error", len(writes) == 1)
 ok("no space: nothing is left in the temp folder", left() == [])
 
 writes = []
-with room(1 << 40), patched(zipfile._ZipWriteFile, "close", full_disk):
+# the zip object that could not close complains once more when it is thrown away: not a finding
+with room(1 << 40), patched(zipfile._ZipWriteFile, "close", full_disk), patched(sys, "unraisablehook", lambda u: None):
     d = download(small)
+    gc.collect()
 ok("no space when an entry is closed: refused, and nothing is left", d.error is not None and left() == [])
 
-real_write = zipfile.ZipFile.write
+real_info = zipfile.ZipInfo.from_file
 
 
-def locked_away(z, full, name):
+def locked_away(full, name):
     if full.endswith("a"):
         raise PermissionError(errno.EACCES, "Permission denied")
-    real_write(z, full, name)
+    return real_info(full, name)
 
 
-with room(1 << 40), patched(zipfile.ZipFile, "write", locked_away):
+with room(1 << 40), patched(zipfile.ZipInfo, "from_file", locked_away):
     ok("a file that cannot be read is left out", download(small).names == ["small/b"])
 
 shutil.rmtree(str(tmp), ignore_errors=True)
