@@ -16,7 +16,10 @@ def parts(path):
     files = {"the Python part": s[:a] + ENTRY.sub(b"", s[a:b]) + s[b:]}
     for name, text in ENTRY.findall(s[a:b]):
         data = base64.b64decode(text)
-        files[name.decode()] = gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+        name = name.decode()
+        if name in files:  # one would hide the other from the comparison
+            sys.exit("%s: the name %r is there twice, or is not a file's name." % (path, name))
+        files[name] = gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
     return files
 
 

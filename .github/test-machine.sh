@@ -1,14 +1,15 @@
 #!/bin/bash
-# Makes a hosted runner into the machine that test/README.md asks for. Run as root from the checkout, with dist/ws.py built.
+# Makes a plain ubuntu:24.04 container into the machine that test/README.md asks for. Run as root from the checkout, with dist/ws.py built.
 [ "$WS_THROWAWAY" = yes ] || { echo "Only for a machine that you can throw away."; exit 1; }
 set -euxo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -yq tmux nginx apache2 caddy postgresql openssh-server openssh-client python3-pexpect python3-pip \
-  xvfb xauth ripgrep iproute2 cron git openssl curl
-systemctl stop nginx apache2 caddy postgresql || true  # the tests start the ones they need
-command -v google-chrome  # the shared browser uses the Chrome that the runner image has
+apt-get install -yq tmux nginx apache2 caddy postgresql openssh-server openssh-client python3 python3-pexpect python3-pip \
+  sudo procps psmisc ca-certificates xvfb xauth ripgrep iproute2 cron git openssl curl file less
+# the shared browser wants a real Chrome, not the snap package
+curl -fsSLo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+apt-get install -yq /tmp/chrome.deb
 
 python3 -m pip install --quiet --break-system-packages playwright==1.66.1
 python3 -m playwright install --with-deps chromium
