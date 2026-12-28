@@ -60,6 +60,7 @@ jobs:
           python3 checks/files.py
           node checks/lang.mjs
           python3 checks/browser_port.py
+          node checks/page.mjs
 
       - name: Checksum
         run: cd dist && sha256sum ws.py | tee ws.py.sha256

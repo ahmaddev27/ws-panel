@@ -12,7 +12,7 @@ Last update: 2026-12-28.
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 4 | 1 | Needs M1 |
 | M4 · Hardening | 9 | 7 | Open. Needs no server |
-| M5 · Sign-in and remembered devices | 13 | 5 | S1 to S4 are built. [#18] is next |
+| M5 · Sign-in and remembered devices | 13 | 7 | S1 to S4, S8 and S9 are built. [#18] is next |
 
 ## What comes next
 
@@ -114,8 +114,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 | S5 Settings lists the signed-in devices | ⬜ [#18] | |
 | S6 A message at every sign-in and when a way in changes | ⬜ [#19] | |
 | S7 🔒 Wrong codes are counted for the panel as a whole | ⬜ [#20] | |
-| S8 Offer Face ID right after a password sign-in | ⬜ [#21] | |
-| S9 The page around a sign-out | ⬜ [#22] | |
+| S8 Offer Face ID right after a password sign-in | ✅ 2026-12-28 | [#21]. `checks/page.mjs` in the build check: when the question shows and what answers it. The line **Offer** of the test plan in headless Chrome at 390 px with a virtual authenticator, against the panel's request handler with made-up state. Not looked at on a phone |
+| S9 The page around a sign-out | ✅ 2026-12-28 | [#22]. `checks/page.mjs` in the build check: a lost session, an own sign-out and a request with no answer. The line **Around a sign-out** of the test plan in headless Chrome at 390 px, the form with the line in both languages, light and dark. Not looked at on a phone |
 | S10 🔒 Face ID keeps working while the panel is being guessed at | ⬜ [#23] | |
 | S11 "Not my device": a sign-in that ends after 12 hours | ⬜ [#24] | |
 | 👤 The owner's check on his phone | ⬜ [#25] | |
@@ -171,6 +171,10 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
   the editor's save keeps a file's owner, group and mode.
 - 2026-12-28: [#26] is done: the panel talks to the shared browser's port only while its own user answers there, and Claude's
   browser tool reaches it through a port that the panel's program holds.
+- 2026-12-28: [#21]: after a password sign-in the panel offers Face ID on that device, and the sign-in form keeps
+  asking whether Face ID exists.
+- 2026-12-28: [#22]: "Sign out" shows the sign-in form only once the panel has answered, and a device that was signed
+  out from elsewhere is told so on that form.
 - 2026-12-28: [#17]: a device stays signed in while it is used, for 30 days without use and 90 days in all. The panel
   keeps a record of each signed-in device, and at most 20 of them.
 

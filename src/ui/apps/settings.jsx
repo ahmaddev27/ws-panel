@@ -1,7 +1,8 @@
 import { useEffect, useState } from "preact/hooks";
-import { acctName, act, ar, clock, closeSheet, count, homeApp, keep, L, openSheet, post, refresh, setLang, setTheme, store, titleOf, toast, useLoad, useStats, useStore } from "../lib.js";
+import { acctName, act, ar, clock, closeSheet, count, homeApp, keep, L, openSheet, post, refresh, session, setLang, setTheme, store, titleOf, toast, useLoad, useStats, useStore } from "../lib.js";
 import { Bar, Btn, Empty, Field, Icon, IconBtn, menu, Pick, Problem, Wait } from "../parts.jsx";
 import { Gauge } from "../chart.jsx";
+import { answered, mayOffer, noted, outcome, settles } from "../offer.js";
 import { ghLogin, helper } from "./newproject.jsx";
 export const login = async (label, done) => helper(await act("account.login", { label }), acctName(label), { wide: true, note: L("Open the link, approve, then paste the code here.", "افتح الرابط، وافق من حسابك، وبعدين الصق الكود هون."), after: () => { refresh(); if (done) done({ fresh: 1 }); } });
 export function Looks() {
@@ -12,7 +13,10 @@ export function Looks() {
 export const openLooks = () => openSheet({ title: L("Look and language", "الشكل واللغة"), body: <Looks /> });
 export function Settings() {
   const { data } = useStore();
-  return <><Bar title={L("Settings", "الإعدادات")} /><div class="scroll"><div class="pad"><section><Looks /></section><Accounts /><Github /><Door /><Prompts list={data.prompts} /><section class="btns"><Btn icon="terminal" onClick={async () => helper(await act("shell.open"), L("Server terminal", "طرفية السيرفر"))}>{L("Server terminal", "طرفية السيرفر")}</Btn><Btn icon="sign-out" onClick={async () => { await post("/api/logout").catch(() => {}); store.set({ auth: false, data: null, h: "" }); }}>{L("Sign out", "اطلع")}</Btn></section></div></div></>;
+  return <><Bar title={L("Settings", "الإعدادات")} /><div class="scroll"><div class="pad"><section><Looks /></section><Accounts /><Github /><Door /><Prompts list={data.prompts} /><section class="btns"><Btn icon="terminal" onClick={async () => helper(await act("shell.open"), L("Server terminal", "طرفية السيرفر"))}>{L("Server terminal", "طرفية السيرفر")}</Btn><Btn icon="sign-out" onClick={signOut}>{L("Sign out", "اطلع")}</Btn></section></div></div></>;
+}
+async function signOut() {
+  try { await session.leave(() => post("/api/logout"), true); } catch { toast(L("Could not sign out. Try again.", "ما قدرت أطلّعك. جرّب مرة ثانية."), true); }
 }
 function Accounts() {
   const { data, error, load } = useLoad("/api/accounts"), st = useStore().data, { data: s } = useStats();
@@ -28,33 +32,60 @@ function Github() { const { data, load } = useLoad("/api/setup"), g = data?.gh; 
 function Door() {
   const { data: d, load } = useLoad("/api/door");
   if (!d) return <section><h3>{L("Getting in", "الدخول")}</h3><Wait /></section>;
-  const can = window.PublicKeyCredential && window.isSecureContext && !/^[\d.:[\]]+$/.test(location.hostname);
+  const can = canPasskey();
   return <section><h3>{L("Getting in", "الدخول")}</h3>
-    <div class="flatrow"><span><b>{L("Face or fingerprint", "البصمة أو Face ID")}</b><small>{d.keys.length ? d.keys.map((k) => k.name).join(L(", ", "، ")) : L("Open the panel without typing a password", "بتفتح اللوحة بدون ما تكتب كلمة سر")}</small></span>{d.keys.length > 0 && <IconBtn icon="dots-three" label={L("Options", "خيارات")} onClick={() => menu(L("Face or fingerprint", "البصمة أو Face ID"), d.keys.map((k) => ({ t: L("Remove ", "شيل ") + k.name, icon: "trash", danger: true, go: async () => { await act("passkey.rm", { id: k.id }); load(); } })))} />}<Btn class="small" kind={d.keys.length ? "" : "main"} disabled={!can && !window.WS_DEMO} onClick={async () => { if (await addPasskey()) load(); }}>{L("Add", "ضيف")}</Btn></div>
+    <div class="flatrow"><span><b>{L("Face or fingerprint", "البصمة أو Face ID")}</b><small>{d.keys.length ? d.keys.map((k) => k.name).join(L(", ", "، ")) : L("Open the panel without typing a password", "بتفتح اللوحة بدون ما تكتب كلمة سر")}</small></span>{d.keys.length > 0 && <IconBtn icon="dots-three" label={L("Options", "خيارات")} onClick={() => menu(L("Face or fingerprint", "البصمة أو Face ID"), d.keys.map((k) => ({ t: L("Remove ", "شيل ") + k.name, icon: "trash", danger: true, go: async () => { await act("passkey.rm", { id: k.id }); load(); } })))} />}<Btn class="small" kind={d.keys.length ? "" : "main"} disabled={!can && !window.WS_DEMO} onClick={async () => { if ((await addPasskey()) === "added") load(); }}>{L("Add", "ضيف")}</Btn></div>
     {!can && !window.WS_DEMO && <p class="say small">{L("Works once the panel opens from an https address with a name.", "بتشتغل لما اللوحة تنفتح من عنوان https باسم.")}</p>}
     <div class="flatrow"><span><b>{L("Code from an app", "كود من تطبيق")}</b><small>{d.totp ? L("On: asked after the password", "شغّال: بينطلب بعد كلمة السر") : L("A second step after the password", "خطوة ثانية بعد كلمة السر")}</small></span><Btn class="small" onClick={() => (d.totp ? act("totp.off", {}, L("Turned off", "انطفى")).then(load) : openSheet({ title: L("Code from an app", "كود من تطبيق"), body: <Totp done={load} /> }))}>{d.totp ? L("Turn off", "طفّيه") : L("Set up", "جهّزه")}</Btn></div>
     <div class="flatrow"><span><b>{L("Password", "كلمة السر")}</b><small>{L("Changing it signs out every device", "تغييرها بيطلّع كل الأجهزة")}</small></span><Btn class="small" onClick={() => openSheet({ title: L("Change password", "غيّر كلمة السر"), body: <Password /> })}>{L("Change", "غيّرها")}</Btn></div>
     <div class="flatrow"><span><b>{L("Address", "العنوان")}</b><small dir="ltr">{d.url || location.origin}</small></span><Btn class="small" onClick={() => openSheet({ title: L("Your own address", "عنوان خاص فيك"), body: <Address d={d} /> })}>{L("Change", "غيّره")}</Btn></div></section>;
 }
 const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""), un64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-export async function addPasskey() {
-  if (window.WS_DEMO) { toast(L("On your server this opens Face ID or your fingerprint.", "على سيرفرك هون بتفتح البصمة أو Face ID.")); return false; }
+const canPasskey = () => !!window.PublicKeyCredential && window.isSecureContext && !/^[\d.:[\]]+$/.test(location.hostname);
+/** Says how it ended: "added", "there" (this device already has a key), "cancelled" or "failed". */
+export async function addPasskey(report = (text) => toast(text, true)) {
+  if (window.WS_DEMO) { toast(L("On your server this opens Face ID or your fingerprint.", "على سيرفرك هون بتفتح البصمة أو Face ID.")); return noted(keep, "added"); }
   try {
     const o = await post("/api/do", { op: "passkey.start" }), c = await navigator.credentials.create({ publicKey: { challenge: un64(o.challenge), rp: { id: o.rp, name: "Workspace" }, user: { id: un64(o.user), name: o.name, displayName: o.name }, pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }], excludeCredentials: o.have.map((id) => ({ type: "public-key", id: un64(id) })), authenticatorSelection: { residentKey: "preferred", userVerification: "required" }, timeout: 90000 } });
     const r = c.response, phone = /iPhone|iPad/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : /Mac/.test(navigator.userAgent) ? "Mac" : /Windows/.test(navigator.userAgent) ? "Windows" : L("This device", "هالجهاز");
-    await post("/api/do", { op: "passkey.add", id: c.id, client: b64(r.clientDataJSON), auth: b64(r.getAuthenticatorData()), pub: b64(r.getPublicKey()), alg: r.getPublicKeyAlgorithm(), name: phone }); toast(L("Added", "انضافت")); return true;
-  } catch (e) { if (e.name !== "NotAllowedError") toast(e.name === "InvalidStateError" ? L("This device is already added", "هالجهاز مضاف من قبل") : e.message, true); return false; }
+    await post("/api/do", { op: "passkey.add", id: c.id, client: b64(r.clientDataJSON), auth: b64(r.getAuthenticatorData()), pub: b64(r.getPublicKey()), alg: r.getPublicKeyAlgorithm(), name: phone }); toast(L("Added", "انضافت")); return noted(keep, "added");
+  } catch (e) {
+    const did = outcome(e.name);
+    if (did === "there") toast(L("This device is already added", "هالجهاز مضاف من قبل"), true);
+    if (did === "failed") report(e.message);
+    return noted(keep, did);
+  }
+}
+/** Shown after a password sign-in. Closing it any way counts as "Not now". */
+export function offerPasskey() {
+  if (!mayOffer(keep, window.WS_DEMO || canPasskey())) return;
+  openSheet({ title: L("Open faster next time", "افتح أسرع المرة الجاي"), body: <Offer />, done: () => answered(keep) });
+}
+function Offer() {
+  const [busy, setBusy] = useState(false), [err, setErr] = useState("");
+  const close = () => { answered(keep); closeSheet(); };
+  const add = async () => { setBusy(true); setErr(""); if (settles(await addPasskey(setErr))) close(); else setBusy(false); };
+  // the message shows inside the sheet: a toast would lie under it
+  return <><p class="say">{L("Use Face ID or your fingerprint on this device. No password and no code.", "استخدم البصمة أو Face ID على هالجهاز. بدون كلمة سر وبدون كود.")}</p>{err && <p class="warn" role="alert" dir="auto">{err}</p>}<footer><Btn kind="main" icon="fingerprint" busy={busy} onClick={add}>{L("Add it", "ضيفها")}</Btn><Btn onClick={close}>{L("Not now", "مش هلأ")}</Btn></footer></>;
 }
 export async function usePasskey() {
   const o = await post("/api/passkey", {}); if (!o.ids.length) throw new Error(L("No device is set up for this yet", "لسا ما في جهاز مضاف"));
   const c = await navigator.credentials.get({ publicKey: { challenge: un64(o.challenge), rpId: o.rp, allowCredentials: o.ids.map((id) => ({ type: "public-key", id: un64(id) })), userVerification: "required", timeout: 90000 } }), r = c.response;
   await post("/api/login", { key: { id: c.id, client: b64(r.clientDataJSON), auth: b64(r.authenticatorData), sig: b64(r.signature) }, app: homeApp() });
+  answered(keep); // this device has its key already
 }
 function Totp({ done }) { const { data } = useLoad("/api/totp"), [c, setC] = useState(""), [codes, setCodes] = useState(null); if (codes) return <><p class="say">{L("Keep these somewhere safe. Each one gets you in once if you lose your phone.", "احفظهم بمكان آمن. كل واحد بيدخّلك مرة إذا ضاع هاتفك.")}</p><pre class="codes" dir="ltr">{codes.join("\n")}</pre><footer><Btn kind="main" onClick={() => { closeSheet(); done(); }}>{L("I saved them", "حفظتهم")}</Btn></footer></>; if (!data) return <Wait />; return <form onSubmit={async (e) => { e.preventDefault(); const r = await act("totp.on", { secret: data.secret, code: c }); if (r) setCodes(r.codes); }}><p class="say">{L("Open this in your authenticator or password app, then type the six digits it shows.", "افتح هالرابط بتطبيق الأكواد أو كلمات السر، وبعدين اكتب الست أرقام.")}</p><div class="btns"><a class="btn" href={data.uri}><Icon n="arrow-square-out" size={18} /><span>{L("Add to my app", "ضيفه لتطبيقي")}</span></a></div><p class="say small">{L("Or type this key: ", "أو اكتب هالمفتاح: ")}<code dir="ltr">{data.secret.replace(/(.{4})/g, "$1 ")}</code></p><Field label={L("Six digits", "الست أرقام")}><input dir="ltr" inputmode="numeric" autocomplete="one-time-code" maxLength="6" value={c} onInput={(e) => setC(e.currentTarget.value.replace(/\D/g, ""))} /></Field><footer><Btn type="submit" kind="main" disabled={c.length !== 6}>{L("Turn on", "شغّله")}</Btn></footer></form>; }
 function Address({ d }) {
   const [n, setN] = useState("");
   return <form onSubmit={async (e) => { e.preventDefault(); helper(await act("domain.open", { name: n.trim() }), n.trim() || d.free, { note: L("It may ask for your server password.", "ممكن يطلب كلمة سر السيرفر.") }); }}><p class="say">{L("Open the panel from any browser with an https address. No app needed on your phone.", "افتح اللوحة من أي متصفح بعنوان https، بدون ما تنزّل تطبيق على هاتفك.")}</p><Field label={L("Your domain", "الدومين تبعك")} hint={L(`First point it at ${d.ip} where you bought it. Without one, leave this empty and use the free address ${d.free}.`, `أول إشي وجّهه على ${d.ip} من مكان ما اشتريته. إذا ما عندك، اتركه فاضي واستخدم العنوان المجاني ${d.free}.`)}><input dir="ltr" value={n} onInput={(e) => setN(e.currentTarget.value.toLowerCase())} placeholder={"panel.example.com"} autocapitalize="off" autocorrect="off" /></Field><footer><Btn type="submit" kind="main">{n.trim() ? L("Set it up", "جهّزه") : L("Use the free address", "استخدم المجاني")}</Btn></footer></form>;
 }
-function Password() { const [a, setA] = useState(""), [b, setB] = useState(""); return <form onSubmit={async (e) => { e.preventDefault(); if (await act("password", { old: a, new: b })) { closeSheet(); store.set({ auth: false, data: null, h: "" }); } }}><Field label={L("Current", "الحالية")}><input type="password" dir="ltr" autocomplete="current-password" value={a} onInput={(e) => setA(e.currentTarget.value)} /></Field><Field label={L("New", "الجديدة")} hint={L("8 characters or more", "8 خانات أو أكثر")}><input type="password" dir="ltr" autocomplete="new-password" value={b} onInput={(e) => setB(e.currentTarget.value)} /></Field><footer><Btn type="submit" kind="main" disabled={!a || b.length < 8}>{L("Change", "غيّرها")}</Btn></footer></form>; }
+function Password() {
+  const [a, setA] = useState(""), [b, setB] = useState("");
+  async function change(e) {
+    e.preventDefault();
+    try { await session.leave(() => post("/api/do", { op: "password", old: a, new: b })); } catch (x) { if (x.status === 401) session.lost(); else toast(x.message, true); }
+  }
+  return <form onSubmit={change}><Field label={L("Current", "الحالية")}><input type="password" dir="ltr" autocomplete="current-password" value={a} onInput={(e) => setA(e.currentTarget.value)} /></Field><Field label={L("New", "الجديدة")} hint={L("8 characters or more", "8 خانات أو أكثر")}><input type="password" dir="ltr" autocomplete="new-password" value={b} onInput={(e) => setB(e.currentTarget.value)} /></Field><footer><Btn type="submit" kind="main" disabled={!a || b.length < 8}>{L("Change", "غيّرها")}</Btn></footer></form>;
+}
 function Prompts({ list }) { const add = () => openSheet({ title: L("Save a prompt", "احفظ أمر"), body: <AddPrompt /> }); return <section><h3>{L("Your prompts", "أوامرك المحفوظة")}</h3>{list.length > 0 ? <ul class="rowsl">{list.map((x) => <li key={x.id} class="flat"><span><b dir="auto">{x.t}</b><small dir="auto">{x.b.slice(0, 90)}</small></span><IconBtn icon="trash" size={17} label={L("Delete ", "احذف ") + x.t} onClick={() => act("prompt.rm", { id: x.id })} /></li>)}</ul> : <p class="say">{L("Things you ask often. They show under the lightning button in every chat.", "إشياء بتطلبها كثير. بتطلع بزر البرق بكل محادثة.")}</p>}<Btn icon="plus" onClick={add}>{L("Save a prompt", "احفظ أمر")}</Btn></section>; }
 function AddPrompt() { const [t, setT] = useState(""), [b, setB] = useState(""); return <form onSubmit={async (e) => { e.preventDefault(); if (await act("prompt.add", { t, b }, L("Saved", "انحفظ"))) closeSheet(); }}><Field label={L("Name", "الاسم")}><input dir="auto" value={t} onInput={(e) => setT(e.currentTarget.value)} /></Field><Field label={L("What Claude should do", "شو بدك Claude يعمل")}><textarea rows="6" dir="auto" value={b} onInput={(e) => setB(e.currentTarget.value)} /></Field><footer><Btn type="submit" kind="main" disabled={!t.trim() || !b.trim()}>{L("Save", "احفظ")}</Btn></footer></form>; }
