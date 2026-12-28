@@ -78,9 +78,10 @@ ws uninstall                       # remove the panel; your projects stay
 | `src/ui/` | The page (Preact). One file for each screen in `apps/` |
 | `src/demo/` | The demo, with made-up data |
 | `build.mjs`, `pack.py` | Put everything into one file: `dist/ws.py` |
+| `compare.py` | Says whether two `ws.py` files have the same content |
 | `dev.sh` | Starts a second panel on the side, with its own settings and projects |
 | `test/` | The tests. **Never run them on a live server** |
-| `.github/workflows/build.yml` | Builds the file and checks it on GitHub, on every push |
+| `.github/workflows/build.yml` | Builds the file and checks it on GitHub, on every push; publishes a release for a tag |
 
 ## Developing
 
@@ -100,6 +101,37 @@ python3 dist/ws.py setup  # install it: projects and settings stay
 
 **Never run the tests in `test/` on a live server:** they rebuild users, the settings of nginx and Apache, and a database.
 They refuse to start anywhere but on a machine made for them. See [test/README.md](test/README.md).
+
+## Releases
+
+The build check makes every release; nothing is uploaded by hand.
+
+1. In a pull request, set `VERSION` in `src/ws.py` and `version` in `package.json` (and in `package-lock.json`:
+   `npm version <number> --no-git-tag-version` sets both). Merge it.
+2. Tag that commit of `main` and push the tag:
+
+   ```bash
+   git switch main && git pull
+   git tag v<number>
+   git push origin v<number>
+   ```
+
+3. Wait for the build check. It refuses a tag that is not on `main` or does not match the version, and otherwise publishes
+   `ws.py` and `ws.py.sha256`.
+
+**Check a download** (in the folder that has both files): `sha256sum -c ws.py.sha256` must print `ws.py: OK`.
+
+**Rebuild a release** on Linux, with Node 24 and Python 3.13:
+
+```bash
+git switch --detach v<number>
+npm ci && npm run build
+python3 compare.py ~/Downloads/ws.py dist/ws.py
+```
+
+`compare.py` compares the Python part byte for byte and every embedded file after decompression. The checksums are equal too
+when the zlib of your Python packs like the one of the build machine, which the release notes name. This holds for releases
+made after 2.0.1.
 
 ## Plan and progress
 
