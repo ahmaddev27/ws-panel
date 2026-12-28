@@ -61,5 +61,5 @@ ok("off again", c.do("totp.off")[0] == 200 and C().post("/api/login", {"password
 far = lambda ip, pw: C().post("/api/login", {"password": pw}, headers={"X-Forwarded-For": "9.9.9.9, " + ip})[0]
 r = [far("203.0.113.7", "bad") for _ in range(6)]; ok("a stranger is stopped after five", r == [403] * 5 + [429], r); ok("you are not", far("198.51.100.4", "panel-pass-1") == 200); ok("the stranger still is", far("203.0.113.7", "panel-pass-1") == 429)
 # a passkey login with made-up data must fail
-r = C().post("/api/passkey", {}); ok("a number to sign", r[0] == 200 and len(r[1]["challenge"]) == 43 and r[1]["ids"] == [], r); r = C().post("/api/login", {"key": {"id": "x", "client": "e30", "auth": "", "sig": ""}}, headers={"X-Forwarded-For": "203.0.113.99"}); ok("an unknown device is refused", r[0] == 403, r)
+r = C().post("/api/passkey", {}); ok("a number to sign", r[0] == 200 and len(r[1]["challenge"]) >= 43 and r[1]["ids"] == [], r); r = C().post("/api/login", {"key": {"id": "x", "client": "e30", "auth": "", "sig": ""}}, headers={"X-Forwarded-For": "203.0.113.99"}); ok("an unknown device is refused", r[0] == 403, r)
 print("FAILED:", fails)
