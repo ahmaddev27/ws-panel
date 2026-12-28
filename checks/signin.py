@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign-in: the way back in over SSH, and what a signed-out device loses.
+"""Sign-in: the way back in over SSH, what a signed-out device loses, and the warning about the password.
 
 Safe anywhere: everything is in a temp folder, the panel's request handler runs inside this check on a free port of
 127.0.0.1, and the installed panel, tmux and Chrome are not touched. Run it as `python3 checks/signin.py`. It needs a
@@ -234,6 +234,56 @@ c = door()
 c["sessions"][ws.token_id(one.split("=", 1)[1])] = time.time() - 1
 ws.write_json(ws.PANEL_CFG, c)
 ok("browser: a session that ran out closes its screen", closed(s1, 5))
+
+
+# ---- the warning: one pass of the watch, with stand-ins for what it reads from the machine
+ws.panel_up = lambda *a: False
+ws.win_map, ws.capture_many, ws.servers = dict, lambda panes: {}, list
+ws.sys_info = lambda: {"disk_free": 9, "disk_total": 10, "mem_free": 9, "mem_total": 10}
+ws.claude_name = lambda: "ws-check-no-claude"
+PASSKEY = [{"id": "k", "name": "Phone", "rp": "panel.example.com"}]
+
+
+def warning():
+    return next((p for p in ws.read_json(ws.WATCH, {}).get("problems", []) if p["kind"] == "door"), None)
+
+
+def set_door(url="https://panel.example.com", **ways_in):
+    c = door()
+    c.pop("totp", None)
+    c.pop("keys", None)
+    ws.write_json(ws.PANEL_CFG, dict(c, url=url, **ways_in))
+
+
+def looked(**kw):
+    set_door(**kw)
+    ws.watch_pass()
+    return warning()
+
+
+def follows(there):
+    end = time.time() + 10
+    while time.time() < end and bool(warning()) != there:
+        time.sleep(0.05)
+    return bool(warning()) == there
+
+
+w = looked(keys=PASSKEY)
+ok("warning: a public address and a passkey but no code", w is not None and w["en"] == "The password alone still opens your panel. Turn on the code from an app.")
+ok("warning: in Arabic too", w is not None and w["ar"] == "كلمة السر لحالها لسا بتفتح لوحتك. شغّل «كود من تطبيق».")
+ok("warning: a public address and only a password", looked() is not None)
+ok("warning: none once the code is on", looked(totp={"secret": "A" * 32}) is None)
+ok("warning: none without a public address", looked(url="") is None)
+
+secret = "JBSWY3DPEHPK3PXP" * 2
+looked(keys=PASSKEY)
+ws.P.cache["stale"] = 1
+ws.api_do({"op": "totp.on", "secret": secret, "code": ws.totp(secret, int(time.time() // 30))})
+ok("warning: turning the code on takes it away within 10 seconds", follows(False) and "stale" not in ws.P.cache)
+time.sleep(0.5)  # that pass has to let go of its lock, or the next one steps aside
+ws.api_do({"op": "totp.off"})
+ok("warning: turning the code off brings it back within 10 seconds", follows(True))
+time.sleep(0.5)
 
 srv.shutdown()
 with contextlib.suppress(OSError):

@@ -2641,11 +2641,11 @@ def watch_pass():
         for a in auth:
             prob("auth", a[0], a[1], a[2])
 
-        # Open to the internet with nothing but a password
+        # Open to the internet, and the password alone gets in: a passkey does not close that door, the code from an app does
         door = read_json(PANEL_CFG, {})
-        if door.get("url") and not door.get("keys") and not door.get("totp"):
-            prob("door", "door", "Your panel is on the internet with only a password. Add Face ID or your fingerprint.",
-                 "لوحتك على الإنترنت وعليها كلمة سر بس. ضيف البصمة أو Face ID.")
+        if door.get("url") and not door.get("totp"):
+            prob("door", "door", "The password alone still opens your panel. Turn on the code from an app.",
+                 "كلمة السر لحالها لسا بتفتح لوحتك. شغّل «كود من تطبيق».")
 
         for _, text, p in started:
             event(text, p, "back")
@@ -5307,6 +5307,12 @@ def _check(rc):
         raise Err("Finished with errors (exit code %d)" % rc, "خلص بس مع أخطاء (كود %d)" % rc)
 
 
+def door_changed():
+    """So that the warning follows within seconds, not at the next minute."""
+    P.cache.clear()
+    threading.Thread(target=watch_pass, daemon=True).start()
+
+
 def api_do(d, host=""):
     """Actions from the page. Long ones return {"job": id}, terminals return {"p", "w"}."""
     op, p = str(d.get("op") or ""), str(d.get("p") or "")
@@ -5442,12 +5448,15 @@ def api_do(d, host=""):
             write_json(PANEL_CFG, c)
         return {}
     elif op == "totp.on":
-        return {"codes": totp_on(g("secret"), g("code"))}
+        codes = totp_on(g("secret"), g("code"))
+        door_changed()
+        return {"codes": codes}
     elif op == "totp.off":
         with locked("panel"):
             c = read_json(PANEL_CFG, {})
             c.pop("totp", None)
             write_json(PANEL_CFG, c)
+        door_changed()
         return {}
     elif op == "claude.update":
         return P.job(op, lambda out: _check(stream([claude_bin(), "update"], out, env=acct_env("default"), timeout=600)))
