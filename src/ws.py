@@ -3303,7 +3303,8 @@ class Viewer:
     open = 0  # how many are looking right now
     left = 0.0  # when the last one went away
 
-    def __init__(self, wire):
+    def __init__(self, wire, sid):
+        self.sid, self.ended = sid, threading.Event()
         self.wire, self.cdp, self.cur, self.ses, self.tabs = wire, None, "", "", OrderedDict()
         self.size, self.scale, self.wide, self.loading, self.dialog, self.file, self.edit = None, 1.0, False, False, None, 0, False
         self.wake, self.sent, self.ports, self.over, self.names, self.steer, self.nav = threading.Event(), None, [], False, {}, threading.RLock(), {}
@@ -3551,10 +3552,18 @@ class Viewer:
         if d.get("k") in ("up", "press"):
             self.cdp.post("Input.dispatchKeyEvent", dict(base, type="keyUp"), self.ses)
 
+    def follow_session(self):
+        """Signing out may happen in a terminal, another process, so the file says whether this screen may stay."""
+        while not self.ended.wait(SESSION_CHECK):
+            if not session_live(self.sid):
+                self.over = True
+                return self.wire.close()
+
     def serve(self, ar):
         self.ar, self.want = ar, ""
         Viewer.open += 1
-        threading.Thread(target=self.watch, daemon=True).start()
+        for work in (self.watch, self.follow_session):
+            threading.Thread(target=work, daemon=True).start()
         try:
             while not self.over:
                 d = json.loads(self.wire.recv())
@@ -3568,6 +3577,7 @@ class Viewer:
             pass
         finally:
             self.over = True
+            self.ended.set()
             Viewer.open, Viewer.left = Viewer.open - 1, time.time()
             self.wake.set()
             if self.cdp:
@@ -4657,6 +4667,7 @@ MAX_JSON = 4 * 2 ** 20
 MAX_UPLOAD = 40 * 2 ** 20
 MAX_FILE = 4 * 2 ** 30
 SESSION_DAYS = 30
+SESSION_CHECK = 10  # seconds between two looks at the session of an open Browser screen
 
 
 def asset(name):
@@ -4724,6 +4735,10 @@ def check_password(password):
 
 def token_id(token):
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def session_live(sid):
+    return read_json(PANEL_CFG, {}).get("sessions", {}).get(sid, 0) > time.time()
 
 
 def b64u(b):
@@ -5599,8 +5614,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def authed(self):
         t = self.token()
-        exp = read_json(PANEL_CFG, {}).get("sessions", {}).get(token_id(t)) if t else 0
-        return bool(exp and exp > time.time())
+        return bool(t) and session_live(token_id(t))
 
     def cookie(self, value, age):
         return ("Set-Cookie", "ws_s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Strict%s" % (value, age, "; Secure" if self.https() else ""))
@@ -5744,7 +5758,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.fail(400, "bad request")
         upgrade(self)
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-        Viewer(Wire(self.connection, self.rfile, False)).serve(q.get("lang") == ["ar"])
+        Viewer(Wire(self.connection, self.rfile, False), token_id(self.token())).serve(q.get("lang") == ["ar"])
 
     def post(self):
         u = urllib.parse.urlsplit(self.path)
@@ -6165,15 +6179,11 @@ def ask_password():
     return x
 
 
-BROWSER_STAYS = "Run `ws web restart` to close an open Browser screen."
-
-
 def cmd_door(action):
     """`ws web passwd|reset|signout`: who gets into the panel, changed from a terminal."""
     if action == "signout":
         sign_out_all()
         print("Every device is signed out of the panel. The password, Face ID and the code from an app are as they were.")
-        print(BROWSER_STAYS)
         return
     set_password(ask_password(), reset=action == "reset")
     if action == "passwd":
@@ -6181,7 +6191,6 @@ def cmd_door(action):
         return
     print("Saved. Face ID and fingerprint keys and the code from an app are removed, and every device is signed out.\n"
           "The panel now opens with the new password alone, until you add Face ID and the code again in Settings.")
-    print(BROWSER_STAYS)
 
 
 def cmd_account(a):

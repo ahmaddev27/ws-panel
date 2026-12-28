@@ -104,6 +104,12 @@ export function useLoad(path, query, deps = []) {
 }
 /** Numbers for the charts, with days as this device counts them. */
 export const useStats = () => useLoad("/api/stats", { tz: -new Date().getTimezoneOffset() });
+/** Resolves when the page is on screen: at once if it already is. */
+export const shown = () => new Promise((done) => {
+  const look = () => { if (document.hidden) return; document.removeEventListener("visibilitychange", look); done(); };
+  document.addEventListener("visibilitychange", look);
+  look();
+});
 /** Run fn over and over while the page is visible. fn returns how long to wait before the next round. */
 export function useLoop(fn, deps) {
   useEffect(() => {

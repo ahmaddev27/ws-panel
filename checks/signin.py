@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign-in: the way back in over SSH.
+"""Sign-in: the way back in over SSH, and what a signed-out device loses.
 
 Safe anywhere: everything is in a temp folder, the panel's request handler runs inside this check on a free port of
 127.0.0.1, and the installed panel, tmux and Chrome are not touched. Run it as `python3 checks/signin.py`. It needs a
@@ -11,11 +11,13 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "ws.py"
@@ -143,6 +145,10 @@ ok("no file yet: a password makes one", ws.check_password("first-password"))
 class Server(ws.http.server.ThreadingHTTPServer):
     daemon_threads = True
 
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # a client of this check that hung up
+            super().handle_error(request, client_address)
+
 
 srv = Server(("127.0.0.1", 0), ws.Handler)
 port = srv.server_port
@@ -173,6 +179,61 @@ cli("web", "signout")
 ok("after signout: the cookie gets 401", alive(new) == 401)
 status, _, new = login("third-password")
 ok("after signout: the same password signs in", status == 200 and alive(new) == 200)
+
+
+# ---- the Browser screen: the real WebSocket, without the thread that draws Chrome
+def browser(cookie):
+    """An open Browser screen: its socket, after the upgrade."""
+    s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    s.sendall(("GET /api/chrome/ws HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nOrigin: http://127.0.0.1:%d\r\nUpgrade: websocket\r\n"
+               "Connection: Upgrade\r\nSec-WebSocket-Key: c2lnbmluLWNoZWNrLWtleQ==\r\nCookie: %s\r\n\r\n" % (port, port, cookie)).encode())
+    head = b""
+    while b"\r\n\r\n" not in head:
+        head += s.recv(1) or b"\r\n\r\n"
+    return s if head.startswith(b"HTTP/1.1 101") else None
+
+
+def closed(s, within):
+    s.settimeout(within)
+    try:
+        return s.recv(100) == b""
+    except socket.timeout:
+        return False
+    except OSError:
+        return True
+
+
+def signed_in():
+    cookie = login("third-password")[2]
+    return cookie, browser(cookie)
+
+
+ws.Viewer.watch = lambda self: None
+ok("browser: the session is looked at often enough to close within 15 seconds", ws.SESSION_CHECK <= 10)
+ws.SESSION_CHECK = 0.2
+
+(one, s1), (two, s2) = signed_in(), signed_in()
+before = ws.PANEL_CFG.stat().st_mtime_ns, door()["sessions"]
+ok("browser: a live session keeps its screen", s1 is not None and not closed(s1, 1.5) and not closed(s2, 0.1))
+ok("browser: looking at the session does not renew it", (ws.PANEL_CFG.stat().st_mtime_ns, door()["sessions"]) == before)
+
+cli("web", "signout")
+ok("browser: ws web signout closes every screen", closed(s1, 5) and closed(s2, 5))
+ok("browser: a signed-out cookie cannot open one", browser(one) is None)
+
+(one, s1), (two, s2) = signed_in(), signed_in()
+request("POST", "/api/logout", {}, cookie=one)
+ok("browser: Sign out closes that device's screen only", closed(s1, 5) and not closed(s2, 1))
+
+one, s1 = signed_in()
+status = request("POST", "/api/do", {"op": "password", "old": "third-password", "new": "third-password"}, cookie=two)[0]
+ok("browser: a password change from another device closes the screen", status == 200 and closed(s1, 5) and closed(s2, 5))
+
+one, s1 = signed_in()
+c = door()
+c["sessions"][ws.token_id(one.split("=", 1)[1])] = time.time() - 1
+ws.write_json(ws.PANEL_CFG, c)
+ok("browser: a session that ran out closes its screen", closed(s1, 5))
 
 srv.shutdown()
 with contextlib.suppress(OSError):
