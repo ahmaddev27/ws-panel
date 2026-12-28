@@ -12,7 +12,7 @@ Last update: 2026-12-28.
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 4 | 1 | Needs M1 |
 | M4 · Hardening | 9 | 7 | Open. Needs no server |
-| M5 · Sign-in and remembered devices | 13 | 7 | S1 to S4, S8 and S9 are built. [#18] is next |
+| M5 · Sign-in and remembered devices | 13 | 8 | S1 to S5, S8 and S9 are built. [#19] is next |
 
 ## What comes next
 
@@ -111,7 +111,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 | S2 A signed-out device loses the Browser screen too | ✅ [#15] | `checks/signin.py` in the build check on Python 3.8 and 3.13: a panel on a free local port in a temporary folder, with the command run in another process. A real WebSocket closes on signout, Sign out, a password change and expiry, and a live one stays. An independent review, whose findings were fixed in the same pull request. Not tried on a phone or on a real server |
 | S3 The warning stays while the password alone opens the panel | ✅ [#16] | `checks/signin.py` in the build check on Python 3.8 and 3.13: a panel on a free local port in a temporary folder, with the command run in another process. The warning is on and off in each case of the spec. An independent review, whose findings were fixed in the same pull request. Not tried on a phone or on a real server |
 | S4 A device stays signed in while it is used | ✅ 2026-12-28 | `checks/signin.py`: the record and the device names, renewal at most once an hour and without waiting for the lock, the 90-day limit, 20 devices, sessions from before the change, and records dropped with their sessions. Run on Windows with stand-ins for the POSIX modules, where only the file-mode case fails; the build check runs it on Python 3.8 and 3.13. The 2.0.1 file was run by hand on the same settings. The page was not built here, and nothing was tried on a phone |
-| S5 Settings lists the signed-in devices | ✅ 2026-12-28 | [#18]. `checks/signin.py`: the list, signing out one device or all the others, keys of another address and `ws web devices`. `checks/page.mjs`: the texts of a row and of a key. The page builds, and the list was not opened in a browser. Run on Windows with stand-ins for the POSIX modules, where the file-mode case and the two lock cases fail. Not looked at on a phone |
+| S5 Settings lists the signed-in devices | ✅ 2026-12-28 | [#18]. `checks/signin.py`: the list, signing out one device or all the others, keys of another address and `ws web devices`. `checks/page.mjs`: the texts of a row and of a key. The demo's list was opened in headless Chrome at 390 px, in English and Arabic, light and dark, with five rows: nothing is cut and "Sign out" removes a row. The one-device case and the key menu were not opened. Run on Windows with stand-ins for the POSIX modules, where the file-mode case and the two lock cases fail. Not looked at on a phone |
 | S6 A message at every sign-in and when a way in changes | ⬜ [#19] | |
 | S7 🔒 Wrong codes are counted for the panel as a whole | ⬜ [#20] | |
 | S8 Offer Face ID right after a password sign-in | ✅ 2026-12-28 | [#21]. `checks/page.mjs` in the build check: when the question shows and what answers it. The line **Offer** of the test plan in headless Chrome at 390 px with a virtual authenticator, against the panel's request handler with made-up state. Not looked at on a phone |
