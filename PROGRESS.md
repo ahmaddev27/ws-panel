@@ -8,7 +8,7 @@ Last update: 2026-12-28.
 | Milestone | Tasks | Done | State |
 |---|---|---|---|
 | M0 · Repository and baseline | 10 | 10 | Done |
-| M1 · First install on a real server | 19 | 0 | Waiting for the owner. [#1] is the first step |
+| M1 · First install on a real server | 19 | 7 | The panel is installed and answers on the server only. [#3], the address, is next |
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 3 | 0 | Needs M1 |
 | M4 · Hardening | 9 | 2 | Open. Needs no server |
@@ -18,7 +18,7 @@ Last update: 2026-12-28.
 
 | Who | What |
 |---|---|
-| 👤 The owner | [#1]: a snapshot and a look at the server. Then [#2], [#3] and [#4], in this order |
+| 👤 The owner | A name for the panel ([#1], T1.5). Then [#3]: the address and https, after a new snapshot. Then [#4] |
 | Claude | M5 from [#14] on, and the rest of M4. Each change is a pull request that closes its issue |
 
 Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 details in a private advisory.
@@ -42,14 +42,14 @@ Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 de
 
 | Task | State | How it was checked |
 |---|---|---|
-| T1.1 👤 Backup | ⬜ [#1] | |
-| T1.2 👤 System and memory | ⬜ [#1] | |
-| T1.3 👤 What answers on ports 80 and 443 | ⬜ [#1] | |
-| T1.4 👤 The site, before | ⬜ [#1] | |
-| T1.5 👤 Names and passwords | ⬜ [#1] | |
-| T1.6 👤 Download the file and check it | ⬜ [#2] | |
-| T1.7 👤 The user `dev`, and the setup | ⬜ [#2] | |
-| T1.8 👤 Check | ⬜ [#2] | |
+| T1.1 👤 Backup | ✅ [#1] | The owner, 2026-12-28: a snapshot of the same day shows in the hosting panel, and a copy of the database was made and checked for its last line |
+| T1.2 👤 System and memory | ✅ [#1] | The owner sent the output: Ubuntu 24.04, Python 3.12, more than 1.5 GB available |
+| T1.3 👤 What answers on ports 80 and 443 | ✅ [#1] | The owner sent the output of the `ss` command |
+| T1.4 👤 The site, before | ✅ [#1] | The owner. The site's containers were listed with their start times before the setup |
+| T1.5 👤 Names and passwords | ⬜ [#1] | The owner chose the two passwords himself. The name for the panel is not chosen yet |
+| T1.6 👤 Download the file and check it | ✅ [#2] | The owner: release v2.0.1, and `sha256sum -c` printed `ws.py: OK` |
+| T1.7 👤 The user `dev`, and the setup | ✅ [#2] | The owner sent the end of the screen: `The panel is running.`, with `no` as the address. The first run of 2.0.1 on a real server |
+| T1.8 👤 Check | ✅ [#2] | The owner sent the output: `ws doctor` shows only the two expected `!!` lines, `ws domain` says this server only, the cron table has the two lines, and apt's history shows that the setup installed `gh` and changed no other package. The site's database was not restarted |
 | T1.9 👤 The web server's settings, before | ⬜ [#3] | |
 | T1.10 👤 The address | ⬜ [#3] | |
 | T1.11 👤 What changed on the server | ⬜ [#3] | |
@@ -155,6 +155,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 - 2026-12-27: Release v2.0.1 was published from the file that the build check made on `main` (`932d57c`). It was
   downloaded again and `sha256sum -c` printed `ws.py: OK`. [#2] downloads it. Nobody has run this build on a real machine.
 - 2026-12-28: The owner decided the licence: none, all rights reserved. [#12] is closed.
+- 2026-12-28: The owner did [#1] and [#2] on his server with release v2.0.1: the first run of that build on a real
+  machine. The panel runs and answers on the server only. What was there before was not restarted by it.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
