@@ -59,6 +59,7 @@ jobs:
           python3 checks/signin.py
           python3 checks/files.py
           node checks/lang.mjs
+          python3 checks/browser_port.py
 
       - name: Checksum
         run: cd dist && sha256sum ws.py | tee ws.py.sha256
@@ -118,3 +119,5 @@ jobs:
       - run: python checks/signin.py
       # A temp folder only: what this user may not do to a file is patched.
       - run: python checks/files.py
+      # Stand-in listeners on 127.0.0.1: no Chrome and no tmux.
+      - run: python checks/browser_port.py

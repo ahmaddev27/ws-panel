@@ -11,7 +11,7 @@ Last update: 2026-12-28.
 | M1 · First install on a real server | 19 | 8 | The panel is installed. [#4] is next. [#3], the address, waits for M5 |
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 4 | 1 | Needs M1 |
-| M4 · Hardening | 9 | 6 | Open. Needs no server |
+| M4 · Hardening | 9 | 7 | Open. Needs no server |
 | M5 · Sign-in and remembered devices | 13 | 4 | S1 to S3 are built. [#17] is next |
 
 ## What comes next
@@ -94,7 +94,7 @@ Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 de
 | T4.2 `npm run build` works on Windows | ✅ 2026-12-28 | [#9]. The build check has a job that builds on a Windows machine and looks for line ends that do not belong. It passes |
 | T4.3 The page starts in the phone's language | ✅ 2026-12-28 | [#10]. `checks/lang.mjs` in the build check: 17 cases of saved choice and browser languages. A browser that opened an earlier version starts by its own language too. Not looked at on a phone |
 | T4.4 The tests run in the build check | ⬜ [#11] | |
-| T4.5 🔒 The panel checks who answers on the shared browser's port | ⬜ [#26] | Read from the code by two readers. Not tried on a running system |
+| T4.5 🔒 The panel checks who answers on the shared browser's port | ✅ 2026-12-28 [#26] | `checks/browser_port.py` in the build check, as a user who is not root and as root with a real second user. `test/browser1.py` and `test/mcp1.py` not run. Not tried with a real Chrome |
 | T4.6 The owner's Caddyfile is copied, never passed through a text | ✅ [#27] | `checks/caddyfile.py`: a Caddyfile in a temp folder, a `sudo` that warns on every call, a `caddy` that refuses, a write that fails halfway and a reload that fails, on GitHub's machines with Python 3.8 and 3.13, as root and as a normal user. Not tried with a real Caddy |
 | T4.7 Autostart never writes a cron table that it could not read | ✅ [#28] | `checks/autostart.py`: a stand-in `crontab` that warns, fails, hangs or refuses to write, on GitHub's machines with Python 3.8 and 3.13. Not tried with a real cron |
 | T4.8 "Download as zip" checks the size and the free room | ✅ 2026-12-28 [#29] | `checks/files.py` in the build check, as non-root and as root in the Python 3.8 and 3.13 containers; the refusals, the small temp folder, the growing file and the full disk are tried on stand-in folders. Not tried in the page on a phone |
@@ -169,6 +169,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
   the Browser screen follows a sign-out, and the warning stays while the password alone opens the panel.
 - 2026-12-28: [#29] and [#30] are done: a zip download is checked for size and room before it is written, and
   the editor's save keeps a file's owner, group and mode.
+- 2026-12-28: [#26] is done: the panel talks to the shared browser's port only while its own user answers there, and Claude's
+  browser tool reaches it through a port that the panel's program holds.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
