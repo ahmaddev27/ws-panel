@@ -1,6 +1,7 @@
 // What the page decides about Face ID and sign-out, with stand-ins for the browser: node checks/page.mjs
 import assert from "node:assert/strict";
 import { answered, mayOffer, outcome, settles } from "../src/ui/offer.js";
+import { sessions } from "../src/ui/session.js";
 
 const kept = () => { const m = {}; return { get: (k, d) => m[k] ?? d, set: (k, v) => { m[k] = v; } }; };
 
@@ -15,4 +16,48 @@ const kept = () => { const m = {}; return { get: (k, d) => m[k] ?? d, set: (k, v
   assert.equal(outcome("Error"), "failed");
   assert.deepEqual(["added", "there", "cancelled", "failed"].filter(settles), ["added", "there"]);
   console.log("ok  the question about Face ID stays until it is answered");
+}
+
+/** A page in the given state, with a sheet open, that has seen a refresh or not. */
+function page(auth, seen) {
+  const keep = kept(), store = { s: { auth, sheet: { title: "x" }, data: {}, h: "1" }, set(patch) { store.s = { ...store.s, ...patch }; } };
+  const session = sessions(keep, store);
+  if (seen) session.seen();
+  return { keep, store, session };
+}
+const gone = () => Promise.reject(Object.assign(new Error("x"), { status: 401 }));
+const offline = () => Promise.reject(Object.assign(new Error("x"), { offline: true }));
+
+{
+  const { store, session } = page(true, true);
+  session.lost();
+  assert.deepEqual([store.s.auth, store.s.sheet, store.s.out], [false, null, true]);
+  store.set({ sheet: "looks" });
+  session.lost();
+  assert.deepEqual([store.s.sheet, store.s.out], ["looks", true], "a 401 on the sign-in form");
+  const again = page(null, true);
+  again.session.lost();
+  assert.equal(again.store.s.out, true, "signed out while the page was closed");
+  const first = page(null, false);
+  first.session.lost();
+  assert.deepEqual([first.store.s.auth, first.store.s.out], [false, false], "a first visit");
+  console.log("ok  a lost session closes the sheet and says so, once it was signed in");
+}
+{
+  for (const [name, ask] of [["200", () => Promise.resolve({})], ["401", gone]]) {
+    const { store, keep, session } = page(true, true), counts = session.asking();
+    await session.leave(async () => { session.lost(); return ask(); }, true);
+    assert.deepEqual([store.s.auth, store.s.out, store.s.data, store.s.h, keep.get("in", "")], [false, false, null, "", ""], name);
+    assert.equal(counts(), false, "a refresh from before the sign-out is dropped");
+  }
+  console.log("ok  the person's own sign-out shows the form without the line");
+}
+{
+  const { store, session } = page(true, true);
+  await assert.rejects(session.leave(offline, true));
+  assert.equal(store.s.auth, true, "no answer: still signed in");
+  await assert.rejects(session.leave(gone));
+  session.lost();
+  assert.deepEqual([store.s.auth, store.s.out], [false, true], "a 401 to a password change is a lost session");
+  console.log("ok  nothing but an answer signs the device out");
 }

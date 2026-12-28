@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { acctName, act, ar, clock, closeSheet, count, keep, L, openSheet, post, refresh, setLang, setTheme, store, titleOf, toast, useLoad, useStats, useStore } from "../lib.js";
+import { acctName, act, ar, clock, closeSheet, count, keep, L, openSheet, post, refresh, session, setLang, setTheme, store, titleOf, toast, useLoad, useStats, useStore } from "../lib.js";
 import { Bar, Btn, Empty, Field, Icon, IconBtn, menu, Pick, Problem, Wait } from "../parts.jsx";
 import { Gauge } from "../chart.jsx";
 import { answered, mayOffer, outcome, settles } from "../offer.js";
@@ -13,7 +13,10 @@ export function Looks() {
 export const openLooks = () => openSheet({ title: L("Look and language", "الشكل واللغة"), body: <Looks /> });
 export function Settings() {
   const { data } = useStore();
-  return <><Bar title={L("Settings", "الإعدادات")} /><div class="scroll"><div class="pad"><section><Looks /></section><Accounts /><Github /><Door /><Prompts list={data.prompts} /><section class="btns"><Btn icon="terminal" onClick={async () => helper(await act("shell.open"), L("Server terminal", "طرفية السيرفر"))}>{L("Server terminal", "طرفية السيرفر")}</Btn><Btn icon="sign-out" onClick={async () => { await post("/api/logout").catch(() => {}); store.set({ auth: false, data: null, h: "" }); }}>{L("Sign out", "اطلع")}</Btn></section></div></div></>;
+  return <><Bar title={L("Settings", "الإعدادات")} /><div class="scroll"><div class="pad"><section><Looks /></section><Accounts /><Github /><Door /><Prompts list={data.prompts} /><section class="btns"><Btn icon="terminal" onClick={async () => helper(await act("shell.open"), L("Server terminal", "طرفية السيرفر"))}>{L("Server terminal", "طرفية السيرفر")}</Btn><Btn icon="sign-out" onClick={signOut}>{L("Sign out", "اطلع")}</Btn></section></div></div></>;
+}
+async function signOut() {
+  try { await session.leave(() => post("/api/logout"), true); } catch { toast(L("Could not sign out. Try again.", "ما قدرت أطلّعك. جرّب مرة ثانية."), true); }
 }
 function Accounts() {
   const { data, error, load } = useLoad("/api/accounts"), st = useStore().data, { data: s } = useStats();
@@ -75,6 +78,13 @@ function Address({ d }) {
   const [n, setN] = useState("");
   return <form onSubmit={async (e) => { e.preventDefault(); helper(await act("domain.open", { name: n.trim() }), n.trim() || d.free, { note: L("It may ask for your server password.", "ممكن يطلب كلمة سر السيرفر.") }); }}><p class="say">{L("Open the panel from any browser with an https address. No app needed on your phone.", "افتح اللوحة من أي متصفح بعنوان https، بدون ما تنزّل تطبيق على هاتفك.")}</p><Field label={L("Your domain", "الدومين تبعك")} hint={L(`First point it at ${d.ip} where you bought it. Without one, leave this empty and use the free address ${d.free}.`, `أول إشي وجّهه على ${d.ip} من مكان ما اشتريته. إذا ما عندك، اتركه فاضي واستخدم العنوان المجاني ${d.free}.`)}><input dir="ltr" value={n} onInput={(e) => setN(e.currentTarget.value.toLowerCase())} placeholder={"panel.example.com"} autocapitalize="off" autocorrect="off" /></Field><footer><Btn type="submit" kind="main">{n.trim() ? L("Set it up", "جهّزه") : L("Use the free address", "استخدم المجاني")}</Btn></footer></form>;
 }
-function Password() { const [a, setA] = useState(""), [b, setB] = useState(""); return <form onSubmit={async (e) => { e.preventDefault(); if (await act("password", { old: a, new: b })) { closeSheet(); store.set({ auth: false, data: null, h: "" }); } }}><Field label={L("Current", "الحالية")}><input type="password" dir="ltr" autocomplete="current-password" value={a} onInput={(e) => setA(e.currentTarget.value)} /></Field><Field label={L("New", "الجديدة")} hint={L("8 characters or more", "8 خانات أو أكثر")}><input type="password" dir="ltr" autocomplete="new-password" value={b} onInput={(e) => setB(e.currentTarget.value)} /></Field><footer><Btn type="submit" kind="main" disabled={!a || b.length < 8}>{L("Change", "غيّرها")}</Btn></footer></form>; }
+function Password() {
+  const [a, setA] = useState(""), [b, setB] = useState("");
+  async function change(e) {
+    e.preventDefault();
+    try { await session.leave(() => post("/api/do", { op: "password", old: a, new: b })); } catch (x) { if (x.status === 401) session.lost(); else toast(x.message, true); }
+  }
+  return <form onSubmit={change}><Field label={L("Current", "الحالية")}><input type="password" dir="ltr" autocomplete="current-password" value={a} onInput={(e) => setA(e.currentTarget.value)} /></Field><Field label={L("New", "الجديدة")} hint={L("8 characters or more", "8 خانات أو أكثر")}><input type="password" dir="ltr" autocomplete="new-password" value={b} onInput={(e) => setB(e.currentTarget.value)} /></Field><footer><Btn type="submit" kind="main" disabled={!a || b.length < 8}>{L("Change", "غيّرها")}</Btn></footer></form>;
+}
 function Prompts({ list }) { const add = () => openSheet({ title: L("Save a prompt", "احفظ أمر"), body: <AddPrompt /> }); return <section><h3>{L("Your prompts", "أوامرك المحفوظة")}</h3>{list.length > 0 ? <ul class="rowsl">{list.map((x) => <li key={x.id} class="flat"><span><b dir="auto">{x.t}</b><small dir="auto">{x.b.slice(0, 90)}</small></span><IconBtn icon="trash" size={17} label={L("Delete ", "احذف ") + x.t} onClick={() => act("prompt.rm", { id: x.id })} /></li>)}</ul> : <p class="say">{L("Things you ask often. They show under the lightning button in every chat.", "إشياء بتطلبها كثير. بتطلع بزر البرق بكل محادثة.")}</p>}<Btn icon="plus" onClick={add}>{L("Save a prompt", "احفظ أمر")}</Btn></section>; }
 function AddPrompt() { const [t, setT] = useState(""), [b, setB] = useState(""); return <form onSubmit={async (e) => { e.preventDefault(); if (await act("prompt.add", { t, b }, L("Saved", "انحفظ"))) closeSheet(); }}><Field label={L("Name", "الاسم")}><input dir="auto" value={t} onInput={(e) => setT(e.currentTarget.value)} /></Field><Field label={L("What Claude should do", "شو بدك Claude يعمل")}><textarea rows="6" dir="auto" value={b} onInput={(e) => setB(e.currentTarget.value)} /></Field><footer><Btn type="submit" kind="main" disabled={!t.trim() || !b.trim()}>{L("Save", "احفظ")}</Btn></footer></form>; }

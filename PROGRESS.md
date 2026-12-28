@@ -115,7 +115,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 | S6 A message at every sign-in and when a way in changes | ⬜ [#19] | |
 | S7 🔒 Wrong codes are counted for the panel as a whole | ⬜ [#20] | |
 | S8 Offer Face ID right after a password sign-in | ✅ 2026-12-28 | [#21]. `checks/page.mjs` in the build check: when the question shows and what answers it. The line **Offer** of the test plan in headless Chrome at 390 px with a virtual authenticator, against the panel's request handler with made-up state. Not looked at on a phone |
-| S9 The page around a sign-out | ⬜ [#22] | |
+| S9 The page around a sign-out | ✅ 2026-12-28 | [#22]. `checks/page.mjs` in the build check: a lost session, an own sign-out and a request with no answer. The line **Around a sign-out** of the test plan in headless Chrome at 390 px, the form with the line in both languages, light and dark. Not looked at on a phone |
 | S10 🔒 Face ID keeps working while the panel is being guessed at | ⬜ [#23] | |
 | S11 "Not my device": a sign-in that ends after 12 hours | ⬜ [#24] | |
 | 👤 The owner's check on his phone | ⬜ [#25] | |
@@ -169,6 +169,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
   the Browser screen follows a sign-out, and the warning stays while the password alone opens the panel.
 - 2026-12-28: [#21]: after a password sign-in the panel offers Face ID on that device, and the sign-in form keeps
   asking whether Face ID exists.
+- 2026-12-28: [#22]: "Sign out" shows the sign-in form only once the panel has answered, and a device that was signed
+  out from elsewhere is told so on that form.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
