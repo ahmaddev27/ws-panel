@@ -11,7 +11,7 @@ Last update: 2026-12-28.
 | M1 · First install on a real server | 19 | 8 | The panel is installed. [#4] is next. [#3], the address, waits for M5 |
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 4 | 1 | Needs M1 |
-| M4 · Hardening | 9 | 7 | Open. Needs no server |
+| M4 · Hardening | 9 | 9 | Open. Needs no server |
 | M5 · Sign-in and remembered devices | 13 | 7 | S1 to S4, S8 and S9 are built. [#18] is next |
 
 ## What comes next
@@ -90,10 +90,10 @@ Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 de
 
 | Task | State | How it was checked |
 |---|---|---|
-| T4.1 Releases are built by the build check | ⬜ [#8] | |
+| T4.1 Releases are built by the build check | ✅ 2026-12-28 | [#8]. The new release job has **not made a release yet**: it is skipped on a pull request, so pushing a tag, and building one tag twice, are not tried. `compare.py` said "same content" for `ws.py` of v2.0.1 and a file packed again by the new `pack.py` from its unpacked page files (not a full `npm` build), after Windows line ends were taken out |
 | T4.2 `npm run build` works on Windows | ✅ 2026-12-28 | [#9]. The build check has a job that builds on a Windows machine and looks for line ends that do not belong. It passes |
 | T4.3 The page starts in the phone's language | ✅ 2026-12-28 | [#10]. `checks/lang.mjs` in the build check: 17 cases of saved choice and browser languages. A browser that opened an earlier version starts by its own language too. Not looked at on a phone |
-| T4.4 The tests run in the build check | ⬜ [#11] | |
+| T4.4 The tests run in the build check | ✅ 2026-12-28 | [#11]. Run 52344623858 on a pull request, in an `ubuntu:24.04` container on a GitHub machine: `all.sh`, `live1`, `door1`, `web1`, `screens1`, `browser1`, `mcp1` and `first` pass, none skipped. `first` uses Ubuntu's Python and tmux, not the old versions. A failing test made the check red in earlier runs |
 | T4.5 🔒 The panel checks who answers on the shared browser's port | ✅ 2026-12-28 [#26] | `checks/browser_port.py` in the build check, as a user who is not root and as root with a real second user. `test/browser1.py` and `test/mcp1.py` not run. Not tried with a real Chrome |
 | T4.6 The owner's Caddyfile is copied, never passed through a text | ✅ [#27] | `checks/caddyfile.py`: a Caddyfile in a temp folder, a `sudo` that warns on every call, a `caddy` that refuses, a write that fails halfway and a reload that fails, on GitHub's machines with Python 3.8 and 3.13, as root and as a normal user. Not tried with a real Caddy |
 | T4.7 Autostart never writes a cron table that it could not read | ✅ [#28] | `checks/autostart.py`: a stand-in `crontab` that warns, fails, hangs or refuses to write, on GitHub's machines with Python 3.8 and 3.13. Not tried with a real cron |
@@ -177,6 +177,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
   out from elsewhere is told so on that form.
 - 2026-12-28: [#17]: a device stays signed in while it is used, for 30 days without use and 90 days in all. The panel
   keeps a record of each signed-in device, and at most 20 of them.
+- 2026-12-28: [#8] and [#11]: a pushed tag publishes the release from the build check (not tried yet), and the tests in
+  `test/` run there on every pull request.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
