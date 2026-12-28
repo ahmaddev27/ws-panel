@@ -11,7 +11,7 @@ Last update: 2026-12-28.
 | M1 · First install on a real server | 19 | 8 | The panel is installed. [#4] is next. [#3], the address, waits for M5 |
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 4 | 1 | Needs M1 |
-| M4 · Hardening | 9 | 4 | Open. Needs no server |
+| M4 · Hardening | 9 | 5 | Open. Needs no server |
 | M5 · Sign-in and remembered devices | 13 | 4 | S1 to S3 are built. [#17] is next |
 
 ## What comes next

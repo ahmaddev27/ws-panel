@@ -3699,6 +3699,8 @@ class ToolDoor(http.server.BaseHTTPRequestHandler):
         with chrome_dial(real) as b:
             b.settimeout(None)
             head = read_head(c).replace(b"127.0.0.1:%d" % own, b"127.0.0.1:%d" % real)
+            if b"\r\n\r\n" not in head:  # nothing whole was asked
+                return
             if b"\r\nupgrade: websocket" in head.lower():
                 b.sendall(head)
                 back = threading.Thread(target=pipe_on, args=(b, c), daemon=True)
