@@ -5072,14 +5072,40 @@ def device_name(ua):
     return " · ".join(x for x in found if x)
 
 
-def as_address(ip):
-    """`ip` when it is an address, else "". An IPv6 visitor comes as the first four groups, its network."""
-    for whole in (ip, ip + "::"):
+def is_address(text):
+    if "%" in text:  # a zone may hold any text
+        return False
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return True
+
+
+def network(ip):
+    """What one visitor is counted by: an IPv4 address, or the first four groups of an IPv6 one, its network."""
+    a = ipaddress.ip_address(ip)
+    mapped = getattr(a, "ipv4_mapped", None)  # first: Python versions differ in what else such an address is
+    if mapped:
+        return str(mapped)
+    if a.is_loopback:  # one visitor, the server itself, shown as such
+        return "::1" if a.version == 6 else "127.0.0.1"
+    if a.version == 4:
+        return ip
+    return ":".join("%x" % int(group, 16) for group in a.exploded.split(":")[:4])
+
+
+def seen_network(kept):
+    """An entry of `seen` as `network` writes it now: an earlier version kept an IPv6 address compressed or cut short."""
+    for whole in (kept, kept + ":", kept + "::"):
         with contextlib.suppress(ValueError):
-            if "%" not in whole:  # a zone may hold any text
-                ipaddress.ip_address(whole)
-                return ip
-    return ""
+            return network(whole)
+    return kept
+
+
+def as_address(ip):
+    """`ip` when it is what `network` gives for an address, else ""."""
+    return ip if is_address(ip) or is_address(ip + "::") else ""
 
 
 def tidy_sessions(c, now):
@@ -5184,7 +5210,7 @@ def b64u(b):
 
 def un64u(x):
     x = str(x or "")
-    if len(x) > 20000 or not re.match(r"^[A-Za-z0-9_-]*$", x):
+    if len(x) > 20000 or len(x) % 4 == 1 or not re.fullmatch(r"[A-Za-z0-9_-]*", x):
         raise Err("Bad request")
     return base64.urlsafe_b64decode(x + "=" * (-len(x) % 4))
 
@@ -5273,41 +5299,74 @@ def signed(key, sig, msg):
 
 
 class Challenges:
-    """Random numbers a device has to sign. Each works once, for three minutes."""
+    """What a device has to sign. Each works once, for three minutes. It carries its own kind and end under a key made
+    when the panel starts, so that asking for one stores nothing: only a used one is remembered, until it ends."""
     def __init__(self):
-        self.open, self.lock = OrderedDict(), threading.Lock()
+        self.key, self.used, self.lock = secrets.token_bytes(32), {}, threading.Lock()
+
+    def mac(self, body):
+        return hmac.new(self.key, body, hashlib.sha256).digest()
 
     def new(self, kind):
-        c = b64u(secrets.token_bytes(32))
-        with self.lock:
-            while len(self.open) > 200:
-                self.open.popitem(last=False)
-            self.open[c] = (kind, time.time() + 180)
-        return c
+        body = kind.encode() + struct.pack(">Q", int(time.time()) + 180) + secrets.token_bytes(16)
+        return b64u(body + self.mac(body))
+
+    def read(self, kind, c):
+        """(body, end) of a challenge of this kind that this panel gave and that has not ended, else None."""
+        try:
+            raw = un64u(c)
+        except Err:
+            return None
+        body, mac = raw[:-32], raw[-32:]
+        if not hmac.compare_digest(self.mac(body), mac) or body[:-24] != kind.encode():
+            return None
+        end = struct.unpack(">Q", body[-24:-16])[0]
+        return (body, end) if end > time.time() else None
+
+    def good(self, kind, c):
+        found = self.read(kind, c)
+        return bool(found) and found[0] not in self.used
 
     def take(self, kind, c):
+        """Use it up: True once for each challenge."""
+        found = self.read(kind, c)
         with self.lock:
-            k, end = self.open.pop(c, ("", 0))
-        return k == kind and end > time.time()
+            if not found or found[0] in self.used:
+                return False
+            self.used = {body: end for body, end in self.used.items() if end > time.time()}
+            self.used[found[0]] = found[1]
+        return True
 
 
 CHALLENGES = Challenges()
 NOT_YOU = T("That did not work. Try again, or use your password.", "ما زبطت. جرّب مرة ثانية أو استخدم كلمة السر.")
 
 
-def key_check(host, kind, client, auth):
-    """The checks shared by adding a device and signing in with one. Returns the raw client data."""
+def client_data(client):
+    """What the browser says it signed: (the bytes, what is in them)."""
     raw = un64u(client)
     try:
         d = json.loads(raw.decode("utf-8"))
-        o = urllib.parse.urlsplit(str(d.get("origin")))
-    except (ValueError, AttributeError):
+    except (ValueError, RecursionError):
+        d = None
+    if not isinstance(d, dict):
         raise Err(NOT_YOU)
-    name = host.rsplit(":", 1)[0] if re.search(r":\d+$", host) else host
-    ok = d.get("type") == kind and o.netloc == host and (o.scheme == "https" or name == "localhost") and CHALLENGES.take(kind, str(d.get("challenge")))
+    return raw, d
+
+
+def key_check(host, kind, client, auth):
+    """The checks shared by adding a device and signing in with one. Returns the raw client data and the challenge,
+    which the caller uses up once everything else holds."""
+    raw, d = client_data(client)
+    try:
+        o = urllib.parse.urlsplit(str(d.get("origin")))
+    except ValueError:
+        raise Err(NOT_YOU)
+    name, challenge = key_name(host), str(d.get("challenge"))
+    ok = d.get("type") == kind and o.netloc == host and (o.scheme == "https" or name == "localhost") and CHALLENGES.good(kind, challenge)
     if not ok or len(auth) < 37 or auth[:32] != hashlib.sha256(name.encode()).digest() or auth[32] & 5 != 5:  # touched, and it was you
         raise Err(NOT_YOU)
-    return raw
+    return raw, challenge
 
 
 def key_name(host):
@@ -5330,7 +5389,9 @@ def passkey_add(host, d, proof):
         raise Err("Bad request")
     pub = un64u(d.get("pub"))
     key_parse(pub)
-    key_check(host, "webauthn.create", d.get("client"), un64u(d.get("auth")))
+    challenge = key_check(host, "webauthn.create", d.get("client"), un64u(d.get("auth")))[1]
+    if not CHALLENGES.take("webauthn.create", challenge):
+        raise Err(NOT_YOU)
     with locked("panel"):
         c = read_json(PANEL_CFG, {})
         must_hold(c, proof)
@@ -5340,15 +5401,29 @@ def passkey_add(host, d, proof):
         save_panel(c)
 
 
-def passkey_ok(host, d):
-    """Sign in with a device that was added before."""
-    c = read_json(PANEL_CFG, {})
-    k = next((k for k in c.get("keys", []) if k["id"] == str(d.get("id"))), None)
+def find_key(kid):
+    k = next((k for k in read_json(PANEL_CFG, {}).get("keys", []) if k["id"] == str(kid)), None)
     if not k:
         raise Err("This device is not added here. Use your password.", "هالجهاز مش مضاف. استخدم كلمة السر.")
+    return k
+
+
+def passkey_known(d):
+    """Is this an answer to a challenge that is still good, from a key that is on file? Looked at before the lock of
+    sign-ins, so that what fails here is refused at once and is not counted."""
+    find_key(d.get("id"))
+    if not CHALLENGES.good("webauthn.get", str(client_data(d.get("client"))[1].get("challenge"))):
+        raise Err(NOT_YOU)
+
+
+def passkey_ok(host, d):
+    """Sign in with a device that was added before."""
+    k = find_key(d.get("id"))
     auth = un64u(d.get("auth"))
-    raw = key_check(host, "webauthn.get", d.get("client"), auth)
+    raw, challenge = key_check(host, "webauthn.get", d.get("client"), auth)
     if not signed(key_parse(un64u(k["pub"])), un64u(d.get("sig")), auth + hashlib.sha256(raw).digest()):
+        raise Err(NOT_YOU)
+    if not CHALLENGES.take("webauthn.get", challenge):
         raise Err(NOT_YOU)
     return k["id"]
 
@@ -5473,13 +5548,14 @@ class PanelState:
             self.fails.clear()
             self.recent.clear()
 
-    def may_try(self, ip):
-        """How many seconds this visitor has to wait before another password."""
+    def may_try(self, ip, passkey=False):
+        """How many seconds this visitor has to wait before another attempt. A signature cannot be guessed, so a
+        passkey meets only the wait of its own address."""
         self.follow_password()
         now = time.time()
         wait = self.fails.get(ip, [0, 0])[1] - now
         self.recent = [t for t in self.recent if t > now - 3600]
-        if len(self.recent) > 100 and ip not in read_json(PANEL_CFG, {}).get("seen", {}):
+        if not passkey and len(self.recent) > 100 and ip not in map(seen_network, read_json(PANEL_CFG, {}).get("seen", {})):
             wait = max(wait, self.recent[-1] + 600 - now)  # many addresses guessing at once: only known ones may go on
         return max(0, wait)
 
@@ -5492,6 +5568,7 @@ class PanelState:
         while len(self.fails) > 5000:
             self.fails.popitem(last=False)
         self.recent.append(time.time())
+        del self.recent[:-101]  # all that is read: whether there are more than 100, and the last one
 
     def right(self, ip):
         self.fails.pop(ip, None)
@@ -6041,12 +6118,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return h if re.match(r"^[a-z0-9.:\[\]-]{1,255}$", h) else ""
 
     def visitor(self):
-        """The visitor's address. Our own web server on this machine adds it at the end of X-Forwarded-For."""
-        ip = self.client_address[0].replace("::ffff:", "")
+        """The visitor's address. Our own web server on this machine adds it at the end of X-Forwarded-For; what is
+        there counts only when it is an address."""
+        ip = self.client_address[0].replace("::ffff:", "").split("%")[0]
         if ip in ("127.0.0.1", "::1") or P.also and ipaddress.ip_address(ip).is_private:
             far = [x.strip() for x in (self.headers.get("X-Forwarded-For") or "").split(",") if x.strip()]
-            ip = far[-1][:45] if far else ip
-        return ":".join(ip.split(":")[:4]) if ip.count(":") > 1 else ip
+            ip = far[-1] if far and is_address(far[-1]) else ip
+        return network(ip)
 
     def head(self, code, ctype, size, extra=(), csp=""):
         self.send_response(code)
@@ -6321,38 +6399,59 @@ class Handler(http.server.BaseHTTPRequestHandler):
             name = key_name(self.host())
             return self.reply(200, {"challenge": CHALLENGES.new("webauthn.get"), "rp": name,
                                     "ids": [k["id"] for k in read_json(PANEL_CFG, {}).get("keys", []) if k.get("rp") == name]})
-        with P.lock:  # one attempt at a time
-            wait = P.may_try(ip)
-            if wait > 0:
-                m = int(wait // 60) + 1
-                return self.reply(429, {"error": said(T("Too many attempts. Wait %d min." % m, "محاولات كثيرة. استنى %d دقيقة." % m))})
-            proof, how = door_mark(), "pw"  # read before the check: see still_holds
+        key = d.get("key") if isinstance(d.get("key"), dict) else None
+        if key is not None:
             try:
-                if isinstance(d.get("key"), dict):
-                    proof["key"], how = passkey_ok(self.host(), d["key"]), "key"
-                else:
-                    pw = str(d.get("password") or "")[:1000]
-                    proof["salt"] = check_password(pw) if pw else ""
-                    if not proof["salt"]:
-                        raise Err("Wrong password", "كلمة السر غلط")
-                    if read_json(PANEL_CFG, {}).get("totp"):
-                        if not d.get("code"):
-                            return self.reply(403, {"need": "code", "error": said(T("Type the code from your app", "اكتب الكود من تطبيقك"))})
-                        if not second_ok(d["code"]):
-                            e = Err("That code is not right", "الكود مش مزبوط")
-                            e.data = {"need": "code"}
-                            raise e
-                        how = "code"
+                passkey_known(key)
             except Err as e:
-                P.wrong(ip)
-                time.sleep(0.4)
-                return self.reply(403, dict(getattr(e, "data", {}), error=said(e)))
+                return self.reply(403, {"error": said(e)})
+        with P.lock:  # one attempt at a time
+            status, answer, proof, how = self.attempt(d, key, ip)
+        if status != 200:
+            if answer.pop("wrong", False):
+                time.sleep(0.4)  # outside the lock: it slows this connection, not the other sign-ins
+            return self.reply(status, answer)
         token = P.new_session(self.device(d, how, ip), proof)
         if not token:
             return self.reply(403, {"error": said(NOT_YOU)})
         with P.lock:
             P.right(ip)
         self.reply(200, {}, extra=[self.cookie(token, SESSION_MAX_DAYS * 86400)])  # the server decides when it ends
+
+    def attempt(self, d, key, ip):
+        """One attempt, under P.lock: (200, {}, what was checked, the way in), or (status, the answer, None, "")."""
+        wait = P.may_try(ip, key is not None)
+        if wait > 0:
+            m = int(wait // 60) + 1
+            return 429, {"error": said(T("Too many attempts. Wait %d min." % m, "محاولات كثيرة. استنى %d دقيقة." % m))}, None, ""
+        proof = door_mark()  # read before the check: see still_holds
+        try:
+            how = self.way_in(d, key, proof)
+        except Err as e:
+            P.wrong(ip)
+            return 403, dict(getattr(e, "data", {}), error=said(e), wrong=True), None, ""
+        if not how:
+            return 403, {"need": "code", "error": said(T("Type the code from your app", "اكتب الكود من تطبيقك"))}, None, ""
+        return 200, {}, proof, how
+
+    def way_in(self, d, key, proof):
+        """Check what was sent and note it in `proof`. "" when the password is right and the code is still needed."""
+        if key is not None:
+            proof["key"] = passkey_ok(self.host(), key)
+            return "key"
+        pw = str(d.get("password") or "")[:1000]
+        proof["salt"] = check_password(pw) if pw else ""
+        if not proof["salt"]:
+            raise Err("Wrong password", "كلمة السر غلط")
+        if not read_json(PANEL_CFG, {}).get("totp"):
+            return "pw"
+        if not d.get("code"):
+            return ""
+        if not second_ok(d["code"]):
+            e = Err("That code is not right", "الكود مش مزبوط")
+            e.data = {"need": "code"}
+            raise e
+        return "code"
 
     def device(self, d, how, ip):
         """The record of a device that signs in. The header of the browser is not kept, only the name made from it."""

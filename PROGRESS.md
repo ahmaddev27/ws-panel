@@ -12,7 +12,7 @@ Last update: 2026-12-28.
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 4 | 1 | Needs M1 |
 | M4 · Hardening | 9 | 7 | Open. Needs no server |
-| M5 · Sign-in and remembered devices | 13 | 8 | S1 to S5, S8 and S9 are built. [#19] is next |
+| M5 · Sign-in and remembered devices | 13 | 9 | S1 to S5 and S8 to S10 are built. [#19] is next |
 
 ## What comes next
 
@@ -116,7 +116,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 | S7 🔒 Wrong codes are counted for the panel as a whole | ⬜ [#20] | |
 | S8 Offer Face ID right after a password sign-in | ✅ 2026-12-28 | [#21]. `checks/page.mjs` in the build check: when the question shows and what answers it. The line **Offer** of the test plan in headless Chrome at 390 px with a virtual authenticator, against the panel's request handler with made-up state. Not looked at on a phone |
 | S9 The page around a sign-out | ✅ 2026-12-28 | [#22]. `checks/page.mjs` in the build check: a lost session, an own sign-out and a request with no answer. The line **Around a sign-out** of the test plan in headless Chrome at 390 px, the form with the line in both languages, light and dark. Not looked at on a phone |
-| S10 🔒 Face ID keeps working while the panel is being guessed at | ⬜ [#23] | |
+| S10 🔒 Face ID keeps working while the panel is being guessed at | ✅ 2026-12-28 [#23] | `checks/signin.py` with a real key and real signatures: after 101 wrong passwords a passkey signs in from a new address and a password waits; 10 000 challenge requests from 300 addresses leave an earlier one good; unknown challenges and keys are not counted; with 30 connections sending wrong key answers a sign-in is answered within 3 seconds; a signed answer works once; only an address counts as one. Run on Windows with stand-ins for `fcntl` and `pwd`, where the file-mode case fails. Not tried on a phone or a server. The list and `ws web devices` call a loopback address "this server"; the alerts are [#19] |
 | S11 "Not my device": a sign-in that ends after 12 hours | ⬜ [#24] | |
 | 👤 The owner's check on his phone | ⬜ [#25] | |
 
@@ -179,6 +179,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
   keeps a record of each signed-in device, and at most 20 of them.
 - 2026-12-28: [#18]: Settings lists the signed-in devices and can sign one out, or all the others. `ws web devices`
   prints the same list.
+- 2026-12-28: [#23]: a passkey meets only the wait of its own address, challenges are signed with a key made at start,
+  and only an address is counted as one.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2

@@ -7,6 +7,7 @@ Safe anywhere: everything is in a temp folder, the panel's request handler runs 
 POSIX system.
 """
 import contextlib
+import hashlib
 import http.client
 import importlib.util
 import json
@@ -196,6 +197,7 @@ ws.set_password("first-password")
 # ---- the running panel
 class Server(ws.http.server.ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 32  # as the panel's own
 
     def handle_error(self, request, client_address):
         if not isinstance(sys.exc_info()[1], ConnectionError):  # a client of this check that hung up
@@ -271,17 +273,22 @@ status, _, new = login("third-password", code="cccc-dddd")
 ok("after those: a normal sign-in works, and no wait was counted", status == 200 and alive(new) == 200 and not ws.P.fails)
 
 # a passkey, with a stand-in for the check of its signature
+def keyed():
+    client = json.dumps({"challenge": ws.CHALLENGES.new("webauthn.get")}).encode()
+    return {"key": {"id": "k", "client": ws.b64u(client)}}
+
+
 c = door()
 c.pop("totp")
 ws.write_json(ws.PANEL_CFG, dict(c, keys=[{"id": "k", "name": "Phone", "rp": "panel.example.com"}]))
 real_passkey, ws.passkey_ok = ws.passkey_ok, lambda host, d: "k"
-status, _, new = request("POST", "/api/login", {"key": {"id": "k"}})
+status, _, new = request("POST", "/api/login", keyed())
 ok("passkey: signs in", status == 200 and alive(new) == 200)
 ws.sign_out_all()
 with meanwhile("passkey_ok", ws.sign_out_all):
-    ok("passkey, meanwhile signout: no session", refused(request("POST", "/api/login", {"key": {"id": "k"}})))
+    ok("passkey, meanwhile signout: no session", refused(request("POST", "/api/login", keyed())))
 with meanwhile("passkey_ok", lambda: cli("web", "reset", answers=["third-password"] * 2)):
-    ok("passkey, meanwhile reset: no session", refused(request("POST", "/api/login", {"key": {"id": "k"}})))
+    ok("passkey, meanwhile reset: no session", refused(request("POST", "/api/login", keyed())))
 ws.passkey_ok = real_passkey
 proof = {"ended": door()["ended"], "key": "gone"}
 ok("passkey: no session for a key that is not in the file", ws.P.new_session({}, proof) == "" and not door().get("sessions"))
@@ -491,7 +498,7 @@ for name, change, after in changes:
     ok("password op, meanwhile %s: not written" % name, stale(answer) and bool(ws.check_password(after)))
 
 real_parse, real_check = ws.key_parse, ws.key_check
-ws.key_parse, ws.key_check = lambda pub: None, lambda *args: b""
+ws.key_parse, ws.key_check = lambda pub: None, lambda *args: (b"", ws.CHALLENGES.new("webauthn.create"))
 passkey = {"op": "passkey.add", "id": "A" * 20, "pub": "AAAA", "auth": "AAAA", "name": "Phone"}
 for name, change, _ in changes:
     cookie = fresh("page-password")
@@ -610,7 +617,7 @@ ok("record: signed in with the password and a code", record(signs_in(code="eeee-
 edit(lambda c: c.pop("totp"))
 edit(lambda c: c.update(keys=PASSKEY))
 ws.passkey_ok = lambda host, d: "k"
-ok("record: signed in with a key", record(request("POST", "/api/login", {"key": {"id": "k"}})[2]).get("how") == "key")
+ok("record: signed in with a key", record(request("POST", "/api/login", keyed())[2]).get("how") == "key")
 ws.passkey_ok = real_passkey
 
 real_fsync, synced = os.fsync, []
@@ -674,7 +681,7 @@ ok("renewal: nor one that version 2.0 ended, which leaves the record", ended_mea
 
 # the address
 odd = record(signs_in(via="bad \x1b[31m\ttext")[0])
-ok("address: text that is not an address is not stored", odd.get("ip") == "")
+ok("address: text that is not an address gives the address of the connection", odd.get("ip") == "127.0.0.1")
 ok("address: an IPv6 visitor is stored as its network", record(signs_in(via="2001:db8:85a3:8d3::1")[0]).get("ip") == "2001:db8:85a3:8d3")
 cookie = signs_in()[0]
 aged(cookie, 2 * 3600)
@@ -843,6 +850,178 @@ code, out = cli("web", "devices")
 ok("ws web devices: says when nobody is signed in", code == 0 and "No device" in out)
 code, out = cli("web", "devices", WS_HOME=str(tmp / "nowhere"))
 ok("ws web devices: refused where there is no panel, nothing made", code == 1 and "ws setup" in out and not (tmp / "nowhere").exists())
+
+# ---- signing in while the panel is being guessed at, with a real key and real signatures
+def point(times):
+    total = None
+    for bit in bin(times)[2:]:
+        total = ws.ec_add(total, total)
+        total = ws.ec_add(total, ws.EC_G) if bit == "1" else total
+    return total
+
+
+def number(n):
+    raw = n.to_bytes(n.bit_length() // 8 + 1, "big")
+    return b"\2" + bytes([len(raw)]) + raw
+
+
+def ecdsa(secret, message):
+    once = int.from_bytes(os.urandom(32), "big") % (ws.EC_N - 1) + 1
+    r = point(once)[0] % ws.EC_N
+    s = pow(once, -1, ws.EC_N) * (int.from_bytes(hashlib.sha256(message).digest(), "big") + r * secret) % ws.EC_N
+    body = number(r) + number(s)
+    return b"0" + bytes([len(body)]) + body
+
+
+SECRET, OTHER, KID = 0x1234567890abcdef1234567890abcdef, 0xfedcba0987654321, "K" * 20
+SPKI = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d03010703420004") + b"".join(n.to_bytes(32, "big") for n in point(SECRET))
+AUTH = hashlib.sha256(b"127.0.0.1").digest() + b"\5\0\0\0\1"
+
+
+def client_of(challenge, kind="webauthn.get"):
+    return json.dumps({"type": kind, "origin": "https://127.0.0.1:%d" % port, "challenge": challenge}).encode()
+
+
+def asked(via=""):
+    """A challenge, asked for as the page does."""
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+    c.request("POST", "/api/passkey", "{}", {"X-WS": "1", "X-Forwarded-For": via})
+    challenge = json.loads(c.getresponse().read().decode())["challenge"]
+    c.close()
+    return challenge
+
+
+def answer(challenge=None, secret=SECRET, kid=KID):
+    client = client_of(challenge or asked())
+    sig = ecdsa(secret, AUTH + hashlib.sha256(client).digest())
+    return {"key": {"id": kid, "client": ws.b64u(client), "auth": ws.b64u(AUTH), "sig": ws.b64u(sig)}}
+
+
+def send(body, via):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+    c.request("POST", "/api/login", json.dumps(body), {"X-WS": "1", "X-Forwarded-For": via})
+    r = c.getresponse()
+    data = json.loads(r.read().decode())
+    c.close()
+    return r.status, data
+
+
+def counted():
+    return sum(f[0] for f in ws.P.fails.values())
+
+
+def guarded(password):
+    set_door(keys=[{"id": KID, "name": "Phone", "rp": "127.0.0.1", "pub": ws.b64u(SPKI)}])
+    ws.set_password(password)
+    ws.P.follow_password()
+
+
+guarded("guarded-password")
+for i in range(101):
+    ws.P.wrong("198.51.100.%d" % i)
+ok("guessed at: a passkey signs in from a new address", send(answer(), "203.0.113.1")[0] == 200)
+ok("guessed at: a password from a new address waits", send({"password": "guarded-password"}, "203.0.113.2")[0] == 429)
+
+guarded("challenge-password")
+early = asked()
+for i in range(300):
+    asked("10.%d.%d.1" % divmod(i, 250))
+for _ in range(10000 - 300):  # made as a request makes them, without the time that requests take
+    ws.CHALLENGES.new("webauthn.get")
+ok("challenges: 10 000 more from 300 addresses, and the one given before them still signs in", send(answer(early), "203.0.113.3")[0] == 200)
+
+guarded("unknown-password")
+forged = ws.b64u(ws.un64u(asked())[:-1] + b"?")
+real_clock = time.time
+ws.time.time = lambda: real_clock() - 181
+old_one = asked()
+ws.time.time = real_clock
+started = ws.CHALLENGES
+ws.CHALLENGES = ws.Challenges()  # as after a restart
+before_restart = ws.CHALLENGES.new("webauthn.get")
+ws.CHALLENGES = started
+refusals = [send(answer(c), "203.0.113.4") for c in ("never-given", forged, old_one, before_restart, asked()[:-4])]
+ok("unknown challenge: five are refused at once and counted for nobody",
+   all(r == (403, {"error": str(ws.NOT_YOU)}) for r in refusals) and not ws.P.fails and not ws.P.recent)
+refusals = [send(answer(kid="Z" * 20), "203.0.113.4")[0] for _ in range(5)]
+ok("unknown key: refused and counted for nobody", refusals == [403] * 5 and not ws.P.fails and send(answer(), "203.0.113.4")[0] == 200)
+made = ws.passkey_start("127.0.0.1:%d" % port)["challenge"]
+ok("challenges: one for adding a key is of its own kind, and is used up once",
+   ws.CHALLENGES.good("webauthn.create", made) and not ws.CHALLENGES.good("webauthn.get", made)
+   and ws.CHALLENGES.take("webauthn.create", made) and not ws.CHALLENGES.take("webauthn.create", made))
+
+guarded("replay-password")
+once = answer()
+first, second = send(once, "203.0.113.5")[0], send(once, "203.0.113.5")[0]
+ok("same answer twice: the second is refused, at once", (first, second) == (200, 403) and counted() == 0 and len(ws.CHALLENGES.used) > 0)
+
+wrong = answer(secret=OTHER)
+statuses = [send(wrong, "203.0.113.6")[0] for _ in range(5)]
+ok("wrong signature: counted for its address, which then waits",
+   statuses == [403] * 5 and counted() == 5 and send(answer(), "203.0.113.6")[0] == 429 and send(answer(), "203.0.113.7")[0] == 200)
+
+guarded("busy-password")
+wrong, stop, sent = answer(secret=OTHER), threading.Event(), []
+
+
+def guesser(i):
+    n = 0
+    while not stop.is_set():
+        n += 1
+        with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
+            sent.append(send(wrong, "10.%d.%d.%d" % (i, n // 250, n % 250))[0])
+
+
+guessers = [threading.Thread(target=guesser, args=(i,), daemon=True) for i in range(30)]
+for t in guessers:
+    t.start()
+time.sleep(1.5)  # until all of them are at it
+right = answer()
+start = time.time()
+status = send(right, "203.0.113.8")[0]
+took = time.time() - start
+stop.set()
+for t in guessers:
+    t.join(60)
+ok("30 connections with wrong key answers: a passkey is answered within 3 seconds (%.1f)" % took,
+   status == 200 and took < 3 and 403 in sent)
+
+guarded("address-password")
+for junk in ("hello world", "203.0.113.9.1", "fe80::1%x", "1" * 60):
+    send({"password": "wrong-password"}, junk)
+ok("address: what is not one is counted under the connection's address", list(ws.P.fails) == ["127.0.0.1"] and counted() == 4)
+guarded("network-password")
+for one in ("2001:db8:1::5", "2001:db8:1::6", "2001:0db8:0001:0000:aaaa::1"):
+    send({"password": "wrong-password"}, one)
+ok("address: every way of writing an IPv6 network is one visitor", list(ws.P.fails) == ["2001:db8:1:0"] and ws.as_address("2001:db8:1:0") == "2001:db8:1:0")
+ok("address: an IPv4 one written as IPv6 is that IPv4 one", ws.network("::ffff:127.0.0.1") == "127.0.0.1" and ws.network("::ffff:203.0.113.9") == "203.0.113.9")
+ok("address: every IPv4 loopback address is this server", ws.network("127.8.9.1") == "127.0.0.1" and ws.network("::1") == "::1")
+
+guarded("known-password")
+for i in range(500):
+    ws.P.wrong("198.51.%d.%d" % divmod(i, 250))
+ok("many wrong attempts: no more times are kept than are read", len(ws.P.recent) == 101 and ws.P.may_try("203.0.113.10") > 0)
+edit(lambda c: c.update(seen={"2001:db8::1": 1, "2001:db8:1:": 1, "192.0.2.7": 1}))  # as an earlier version wrote them
+ok("known addresses: the ones kept by an earlier version stay known",
+   [ws.P.may_try(a) == 0 for a in ("2001:db8:0:0", "2001:db8:1:0", "192.0.2.7", "2001:db8:2:0")] == [True, True, True, False])
+
+guarded("malformed-password")
+broken = answer()
+broken["key"]["sig"] = "AAA\n"
+ok("malformed value: a plain refusal, before the lock and inside it",
+   [send(b, "203.0.113.11")[0] for b in ({"key": {"id": KID, "client": "AAA\n"}}, broken)] == [403, 403] and counted() == 1)
+
+guarded("both-password")
+both = dict(answer(secret=OTHER), password="both-password")
+refused_status = send(both, "203.0.113.12")[0]
+both = dict(answer(), password="wrong-password")
+ok("a key and a password together: the key decides", refused_status == 403 and send(both, "203.0.113.12")[0] == 200
+   and [d["how"] for d in door()["devices"].values()] == ["key"])
+
+guarded("retry-password")
+challenge = asked()
+ok("a challenge that got a wrong signature still takes the right one",
+   [send(answer(challenge, secret=s), "203.0.113.13")[0] for s in (OTHER, SECRET)] == [403, 200])
 
 srv.shutdown()
 with contextlib.suppress(OSError):
