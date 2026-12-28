@@ -81,7 +81,7 @@ ws uninstall                       # remove the panel; your projects stay
 | `compare.py` | Says whether two `ws.py` files have the same content |
 | `dev.sh` | Starts a second panel on the side, with its own settings and projects |
 | `test/` | The tests. **Never run them on a live server** |
-| `.github/workflows/build.yml` | Builds the file and checks it on GitHub, on every push; publishes a release for a tag |
+| `.github/workflows/build.yml` | Builds the file and checks it on GitHub, on every push; runs the tests; publishes a release for a tag |
 
 ## Developing
 
@@ -100,7 +100,8 @@ python3 dist/ws.py setup  # install it: projects and settings stay
   packages, and the phone comes first.
 
 **Never run the tests in `test/` on a live server:** they rebuild users, the settings of nginx and Apache, and a database.
-They refuse to start anywhere but on a machine made for them. See [test/README.md](test/README.md).
+They refuse to start anywhere but on a machine made for them: the build check runs them on a machine that GitHub hosts
+and throws away. See [test/README.md](test/README.md).
 
 ## Releases
 
@@ -116,8 +117,8 @@ The build check makes every release; nothing is uploaded by hand.
    git push origin v<number>
    ```
 
-3. Wait for the build check. It refuses a tag that is not on `main` or does not match the version, and otherwise publishes
-   `ws.py` and `ws.py.sha256`.
+3. Wait for the build check. It refuses a tag that is not on `main` or does not match the version, or a failing test, and
+   otherwise publishes `ws.py` and `ws.py.sha256`.
 
 **Check a download** (in the folder that has both files): `sha256sum -c ws.py.sha256` must print `ws.py: OK`.
 

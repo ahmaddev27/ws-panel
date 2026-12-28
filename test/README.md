@@ -7,6 +7,9 @@ They expect Ubuntu 24.04, root, this source in `/home/claude/ws`, and: tmux, ngi
 Playwright with Chromium, and the real `claude` program (its path is in `rig/claude`). GitHub, Let's Encrypt, Telegram and Claude's API
 are stand-ins in `rig/`.
 
+The build check runs them on every push and pull request, on a runner that GitHub hosts; `.github/test-machine.sh` sets
+that machine up. `door1.py` needs the address that `live1.py` sets up (after `rig/live.sh`).
+
 | Script | What it checks |
 |---|---|
 | `all.sh [tmux]` | the engine: `t1` to `t4`, `n1` (files, memory, numbers, languages, codes), `n2` (a live folder), `n3` (other users kept out) |

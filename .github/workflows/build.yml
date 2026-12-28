@@ -1,5 +1,5 @@
 # Builds the one file that goes on the server and checks what can be checked without a server.
-# The tests in test/ are NOT run here: they need a whole machine set up for them (see test/README.md).
+# The tests in test/ run in the job "tests", on a hosted runner that is thrown away (see test/README.md).
 name: build
 
 on:
@@ -17,11 +17,91 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The tests rebuild users, web server settings and a database: only ever on a hosted machine.
+  tests:
+    name: Tests
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: sudo -H env WS_THROWAWAY=yes bash -eo pipefail {0}
+    steps:
+      - name: Refuse any machine that GitHub does not host
+        if: runner.environment != 'github-hosted'
+        shell: bash
+        run: exit 1
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ws
+          path: dist
+
+      - name: Set up the test machine
+        id: rig
+        run: bash .github/test-machine.sh
+
+      - name: Engine (test/all.sh)
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh all bash test/all.sh
+          grep -qE '^n3 +pass: [1-9]' /tmp/ci/all.log
+
+      - name: Install next to a live site (live1)
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh live1 bash -c 'bash test/rig/live.sh && python3 test/live1.py'
+          grep -qE '^site errors: set\(\)$' /tmp/ci/live1.log
+          grep -qE '\| gone: \[\] \| changed: \[\]$' /tmp/ci/live1.log
+          grep -qE '^nginx master ([0-9]+) -> \1 \| postgres ([0-9]+) -> \2$' /tmp/ci/live1.log
+          grep -qE '^live site: [0-9]+ good, 0 failed \| database: [0-9]+ good, 0 failed$' /tmp/ci/live1.log
+
+      # door1 signs in to the panel and the address that live1 has just set up, so it comes after it.
+      - name: Sign-in (door1)
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh door1 python3 test/door1.py
+          grep -qE '^ok [0-9]+ bad 0$' /tmp/ci/door1.log
+
+      - name: The panel's address (web1)
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh web1 python3 test/web1.py
+          grep -qE '^([0-9]+) of \1$' /tmp/ci/web1.log
+
+      - name: Screens
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh screens1 bash -c 'python3 test/rig/signin.py && python3 test/screens1.py'
+          grep -qE '^ok [0-9]+ bad 0$' /tmp/ci/screens1.log
+
+      - name: Shared browser
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh browser1 python3 test/browser1.py
+          grep -qE '^ok [0-9]+ bad 0$' /tmp/ci/browser1.log
+
+      - name: Shared browser for Claude (mcp1)
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh mcp1 python3 test/mcp1.py
+          grep -qE '^exit 0$' /tmp/ci/mcp1.log
+
+      - name: First run from the packed file (first)
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh first python3 test/first.py /usr/bin/python3 /usr/bin/tmux
+          grep -qE '^ok [0-9]+ bad 0$' /tmp/ci/first.log
+
   # Only for a pushed tag, and the one job that may write to the repository.
   release:
     name: Publish the release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [build, python]
+    needs: [build, python, tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
