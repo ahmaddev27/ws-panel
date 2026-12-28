@@ -116,7 +116,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 | S7 🔒 Wrong codes are counted for the panel as a whole | ⬜ [#20] | |
 | S8 Offer Face ID right after a password sign-in | ✅ 2026-12-28 | [#21]. `checks/page.mjs` in the build check: when the question shows and what answers it. The line **Offer** of the test plan in headless Chrome at 390 px with a virtual authenticator, against the panel's request handler with made-up state. Not looked at on a phone |
 | S9 The page around a sign-out | ✅ 2026-12-28 | [#22]. `checks/page.mjs` in the build check: a lost session, an own sign-out and a request with no answer. The line **Around a sign-out** of the test plan in headless Chrome at 390 px, the form with the line in both languages, light and dark. Not looked at on a phone |
-| S10 🔒 Face ID keeps working while the panel is being guessed at | ⬜ [#23] | |
+| S10 🔒 Face ID keeps working while the panel is being guessed at | ✅ 2026-12-28 [#23] | `checks/signin.py` with a real key and real signatures: after 101 wrong passwords a passkey signs in from a new address and a password waits; 10 000 challenge requests from 300 addresses leave an earlier one good; unknown challenges and keys are not counted; with 30 connections sending wrong key answers a sign-in is answered within 3 seconds; a signed answer works once; only an address counts as one. Run on Windows with stand-ins for `fcntl` and `pwd`, where the file-mode case fails. Not tried on a phone or a server. The name "this server" comes with the list ([#18]) and the alerts ([#19]) |
 | S11 "Not my device": a sign-in that ends after 12 hours | ⬜ [#24] | |
 | 👤 The owner's check on his phone | ⬜ [#25] | |
 
@@ -177,6 +177,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
   out from elsewhere is told so on that form.
 - 2026-12-28: [#17]: a device stays signed in while it is used, for 30 days without use and 90 days in all. The panel
   keeps a record of each signed-in device, and at most 20 of them.
+- 2026-12-28: [#23]: a passkey meets only the wait of its own address, challenges are signed with a key made at start,
+  and only an address is counted as one.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
