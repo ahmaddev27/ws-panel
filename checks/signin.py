@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Sign-in: the way back in over SSH, what a signed-out device loses, the warning about the password, and how long a
-device stays signed in.
+"""Sign-in: the way back in over SSH, what a signed-out device loses, the warning about the password, how long a
+device stays signed in, and the alerts about a sign-in and about the ways in.
 
 Safe anywhere: everything is in a temp folder, the panel's request handler runs inside this check on a free port of
-127.0.0.1, and the installed panel, tmux and Chrome are not touched. Run it as `python3 checks/signin.py`. It needs a
-POSIX system.
+127.0.0.1, a stand-in takes the place of Telegram, and the installed panel, tmux and Chrome are not touched. Run it as
+`python3 checks/signin.py`. It needs a POSIX system.
 """
 import contextlib
 import hashlib
 import http.client
+import http.server
 import importlib.util
 import json
 import os
@@ -20,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "ws.py"
@@ -33,8 +35,31 @@ sys.argv = [sys.argv[2]] + sys.argv[3:]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
+heard = []  # what reached the stand-in for Telegram: (the path, which names the bot and the method, the values)
+
+
+class Telegram(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        sent = self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8")
+        heard.append((self.path, dict(urllib.parse.parse_qsl(sent))))
+        chat = {"message": {"chat": {"type": "private", "id": 2, "first_name": "Owner"}}}
+        result = {"getMe": {"username": "other_bot"}, "getUpdates": [chat]}.get(self.path.rsplit("/", 1)[1], {})
+        data = json.dumps({"ok": True, "result": result}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+telegram = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Telegram)
+threading.Thread(target=telegram.serve_forever, daemon=True).start()
+
 tmp = Path(tempfile.mkdtemp(prefix="ws-check-"))
-os.environ.update(HOME=str(tmp), WS_HOME=str(tmp / "ws"), WS_ROOT=str(tmp / "projects"), WS_IP="192.0.2.1")
+os.environ.update(HOME=str(tmp), WS_HOME=str(tmp / "ws"), WS_ROOT=str(tmp / "projects"), WS_IP="192.0.2.1",
+                  WS_TG_API="http://127.0.0.1:%d" % telegram.server_port)
 spec = importlib.util.spec_from_file_location("ws", str(SRC))
 ws = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ws)
@@ -1000,7 +1025,10 @@ ok("address: every IPv4 loopback address is this server", ws.network("127.8.9.1"
 guarded("known-password")
 for i in range(500):
     ws.P.wrong("198.51.%d.%d" % divmod(i, 250))
-ok("many wrong attempts: no more times are kept than are read", len(ws.P.recent) == 101 and ws.P.may_try("203.0.113.10") > 0)
+counted_all = len(ws.P.recent) == 500
+ws.P.recent = [time.time()] * 10000
+ws.P.wrong("198.51.100.1")
+ok("many wrong attempts: all are counted, up to 10 000 times kept", counted_all and len(ws.P.recent) == 10000 and ws.P.may_try("203.0.113.10") > 0)
 edit(lambda c: c.update(seen={"2001:db8::1": 1, "2001:db8:1:": 1, "192.0.2.7": 1}))  # as an earlier version wrote them
 ok("known addresses: the ones kept by an earlier version stay known",
    [ws.P.may_try(a) == 0 for a in ("2001:db8:0:0", "2001:db8:1:0", "192.0.2.7", "2001:db8:2:0")] == [True, True, True, False])
@@ -1022,6 +1050,158 @@ guarded("retry-password")
 challenge = asked()
 ok("a challenge that got a wrong signature still takes the right one",
    [send(answer(challenge, secret=s), "203.0.113.13")[0] for s in (OTHER, SECRET)] == [403, 200])
+
+
+# ---- alerts: to the program and to the stand-in for Telegram
+OLD_BOT, NEW_BOT = "1234567:" + "a" * 35, "7654321:" + "b" * 35
+CHANGED = "The way into your panel changed: "
+told = tmp / "told"
+program = ws.WS_HOME / "notify"
+
+
+def hook(script):
+    program.write_text("#!/bin/sh\n%s\n" % script)
+    program.chmod(0o700)
+
+
+def until(cond, seconds=5):
+    end = time.time() + seconds
+    while time.time() < end and not cond():
+        time.sleep(0.02)
+    return cond()
+
+
+def messages(start="", bot=""):
+    return [v["text"] for path, v in list(heard) if path.endswith("/sendMessage") and bot in path and v["text"].startswith(start)]
+
+
+def program_got(text):
+    return until(lambda: told.exists() and text in told.read_text(encoding="utf-8"))
+
+
+def connect(token=OLD_BOT):
+    ws.write_json(ws.WS_HOME / "telegram.json", {"token": token, "chat": 1})
+
+
+def last_event():
+    return ws.events_read(1)[0]
+
+
+def tongue(lang):
+    with ws.edit_state() as s:
+        s["lang"] = lang
+
+
+hook("printf '%%s\\n' \"$1\" >> '%s'" % told.as_posix())
+connect()
+tongue("en")
+guarded("other-password")  # the one `signs_in` types
+PHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS) Version/17 Safari/604 zzmadeup"
+heard.clear()
+cookie = signs_in(PHONE, via="203.0.113.9")[0]
+line = "Sign-in to your panel: iPhone · Safari, with the password, from 203.0.113.9."
+whole = line + " Not you? Sign it out in Settings now, then over SSH run: ws web reset"
+ok("sign-in: one message with the device, the way in and the address, there before the answer", cookie and messages() == [whole])
+ok("sign-in: the program gets the same text", program_got(whole))
+ok("sign-in: the log keeps the first sentence", last_event()["en"] == line and last_event()["k"] == "")
+ok("sign-in: nothing of the User-Agent is in the message or the log", "zzmadeup" not in whole + messages()[0] + last_event()["en"])
+heard.clear()
+ok("sign-in: a wrong password sends none", send({"password": "not-it"}, "203.0.113.20")[0] == 403 and not messages())
+
+tongue("ar")
+signs_in(PHONE, via="2001:db8:85a3:8d3::1")
+ok("Arabic: the sign-in, with the name and an IPv6 address that read in order", messages() == [
+    "دخول على لوحتك: \u200eiPhone · Safari\u200e، بكلمة السر، من \u200e2001:db8:85a3:8d3\u200e. مش إنت؟ طلّعه من الإعدادات هلأ، وبعدها من SSH شغّل: ws web reset"])
+heard.clear()
+send(answer(), "")
+ok("Arabic: an unknown device on the server itself, with a key", len(messages()) == 1 and messages()[0].startswith(
+    "دخول على لوحتك: جهاز مش معروف، بالبصمة أو Face ID، من السيرفر نفسه."))
+
+tongue("en")
+cookie = signs_in()[0]
+heard.clear()
+
+
+def changed(ending, bot=OLD_BOT):
+    """Exactly one more message about a way in, with this ending."""
+    got = until(lambda: messages(CHANGED, bot))
+    time.sleep(0.05)
+    got = got and messages(CHANGED) == [CHANGED + ending]
+    heard.clear()
+    return got and last_event()["en"] == CHANGED + ending
+
+
+client = client_of(ask(cookie, op="passkey.start")[1]["challenge"], "webauthn.create")
+added = ask(cookie, op="passkey.add", id="N" * 20, client=ws.b64u(client), auth=ws.b64u(AUTH), pub=ws.b64u(SPKI), name="Mac")[0]
+ok("changed: a key added", added == 200 and changed("Face ID or fingerprint added."))
+ok("changed: a key removed", ask(cookie, op="passkey.rm", id="N" * 20)[0] == 200 and changed("Face ID or fingerprint removed."))
+ask(cookie, op="passkey.rm", id="N" * 20)
+ask(cookie, op="totp.off")
+ok("changed: nothing was there to remove, nothing is sent", not until(lambda: messages(CHANGED), 0.3))
+code = ws.totp("A" * 32, int(time.time() // 30))
+ok("changed: the code turned on", ask(cookie, op="totp.on", secret="A" * 32, code=code)[0] == 200
+   and changed("the code from an app was turned on."))
+ok("changed: the code turned off", ask(cookie, op="totp.off")[0] == 200 and changed("the code from an app was turned off."))
+ok("changed: the password, in the page", ask(cookie, op="password", old="other-password", new="changed-password")[0] == 200
+   and changed("the password was changed."))
+
+cli("web", "passwd", answers=["other-password"] * 2)
+ok("ws web passwd: its message is out when the command ends", messages(CHANGED) == [CHANGED + "the password was changed."])
+heard.clear()
+cli("web", "reset", answers=["other-password"] * 2)
+ok("ws web reset: the same", messages(CHANGED) == [CHANGED + "everything was reset over SSH. Only the new password opens it now."])
+heard.clear()
+
+cookie = signs_in()[0]
+heard.clear()
+ok("Telegram: another bot, the chat that is left hears of it", ask(cookie, op="telegram.set", token=NEW_BOT)[0] == 200
+   and changed("Telegram was disconnected.", OLD_BOT))
+heard.clear()
+ok("Telegram: Disconnect still reaches it", ask(cookie, op="telegram.rm")[0] == 200
+   and changed("Telegram was disconnected.", NEW_BOT) and not (ws.WS_HOME / "telegram.json").exists())
+ok("Telegram: a first connection tells of no change", ask(cookie, op="telegram.set", token=NEW_BOT)[0] == 200
+   and until(lambda: messages()) and not messages(CHANGED))
+heard.clear()
+ok("Telegram: the same bot and chat again tell of no change", ask(cookie, op="telegram.set", token=NEW_BOT)[0] == 200
+   and until(lambda: messages()) and not until(lambda: messages(CHANGED), 0.3))
+
+hook("exec sleep 20")
+connect()
+heard.clear()
+cookie = signs_in()[0]
+ask(cookie, op="telegram.rm")
+ok("a program that hangs does not keep the sign-in from Telegram",
+   until(lambda: messages("Sign-in") and messages(CHANGED), 3))
+
+program.unlink()
+silent = socket.socket()  # takes a connection and never answers
+silent.bind(("127.0.0.1", 0))
+silent.listen(8)
+connect()
+real_api, ws.TG_API = ws.TG_API, "http://127.0.0.1:%d" % silent.getsockname()[1]
+start = time.time()
+cookie = signs_in()[0]
+took = time.time() - start
+ok("Telegram that never answers: signed in within 3 seconds, after waiting for it (%.1f)" % took, cookie and 1.4 < took < 3)
+ws.TG_API = real_api
+
+guarded("many-password")
+ws.P.told_many = 0
+for i in range(100):  # as requests count them, without the wait each refusal takes
+    ws.P.wrong("198.51.100.%d" % i)
+heard.clear()
+send({"password": "not-it"}, "203.0.113.21")
+many = "Many wrong sign-ins on your panel in the last hour: 101."
+ok("many wrong: one message after the 101st", until(lambda: messages() == [many]) and last_event()["en"] == many and last_event()["k"] == "warn")
+send(answer(secret=OTHER), "203.0.113.22")
+ok("many wrong: no second one that day", not until(lambda: len(messages()) > 1, 0.3))
+ws.P.told_many -= 86401
+for i in range(50):
+    ws.P.wrong("198.51.101.%d" % i)
+send(answer(secret=OTHER), "203.0.113.23")
+ok("many wrong: a day later, again, with the number there were", until(lambda: messages()[1:] == [many.replace("101", "153")]))
+(ws.WS_HOME / "telegram.json").unlink()
+silent.close()
 
 srv.shutdown()
 with contextlib.suppress(OSError):
