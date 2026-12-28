@@ -112,6 +112,11 @@ They refuse to start anywhere but on a machine made for them. See [test/README.m
 Being signed in to the panel is a shell on the server. If you find a weakness, do not open a public issue: use
 "Report a vulnerability" on the repository's Security tab. See [SECURITY.md](SECURITY.md).
 
+## Licence
+
+All rights reserved. The code is public to be read. It has no licence: it may not be used, changed or passed on without
+the owner's permission.
+
 ## Licences of what is built in
 
 Preact, CodeMirror and Phosphor Icons (MIT); the fonts Geist and IBM Plex Sans Arabic (SIL OFL 1.1).

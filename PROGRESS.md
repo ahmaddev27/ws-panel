@@ -3,7 +3,7 @@
 Where each task of [MILESTONES.md](MILESTONES.md) stands, and how the finished ones were checked. A row is set in the same
 commit that finishes its task.
 
-Last update: 2026-12-27.
+Last update: 2026-12-28.
 
 | Milestone | Tasks | Done | State |
 |---|---|---|---|
@@ -19,7 +19,6 @@ Last update: 2026-12-27.
 | Who | What |
 |---|---|
 | 👤 The owner | [#1]: a snapshot and a look at the server. Then [#2], [#3] and [#4], in this order |
-| 👤 The owner | [#12]: the licence of the code |
 | Claude | M5 from [#14] on, and the rest of M4. Each change is a pull request that closes its issue |
 
 Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 details in a private advisory.
@@ -129,6 +128,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 | 2026-12-26 | Everything on GitHub is in English | The owner. The Arabic handoff is in the history of `HANDOFF.md`, commit `a68ee91` |
 | 2026-12-26 | Tasks are GitHub issues under milestones. MILESTONES.md is the plan and this file is the record | The owner asked for issues. It replaces the first choice, a task list in files only |
 | 2026-12-26 | Release v2.0 is the handed-over file itself, not a new build | Claude. It is the file that its author tested, and a new build differs in its bytes (#8) |
+| 2026-12-28 | No licence: all rights reserved. The README says so in its own section | The owner ([#12]) |
+| 2026-12-28 | The first four commits keep their author address | The owner. Rewriting them would change every commit and both releases |
 | 2026-12-27 | Release 2.0.1 is built by GitHub from `main` and holds [#27] and [#28]. The install uses it instead of 2.0 | The owner. Nobody has run this build on a real machine: its two changes were checked with stand-ins only |
 | 2026-12-26 | Sign-in: no code by e-mail. Face ID is the daily way in, the password with a code from an app is the spare one, and a device is remembered by its session | Proposed by Claude in the spec. The owner accepted it, with the six recommended answers of [#13], on 2026-12-27 |
 | 2026-12-26 | A weakness is written down in a private security advisory, and its issue says only what changes | Claude, because the repository is public |
@@ -153,6 +154,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 - 2026-12-27: Version 2.0.1, so that the install gets both fixes. The install can go on once its release is out.
 - 2026-12-27: Release v2.0.1 was published from the file that the build check made on `main` (`932d57c`). It was
   downloaded again and `sha256sum -c` printed `ws.py: OK`. [#2] downloads it. Nobody has run this build on a real machine.
+- 2026-12-28: The owner decided the licence: none, all rights reserved. [#12] is closed.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
