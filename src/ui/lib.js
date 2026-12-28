@@ -155,6 +155,8 @@ export function ago(t) {
   return !isFinite(sec) ? "" : sec < 50 ? L("just now", "هلأ") : L(span(sec) + " ago", "قبل " + span(sec));
 }
 export const clock = (t) => new Date(t * 1000).toLocaleTimeString(L("en-GB", "ar-u-nu-latn"), { hour: "numeric", minute: "2-digit" });
+// A phone keeps separate cookies for its browser and for the app on the home screen: a sign-in says which it is.
+export const homeApp = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 /** Keep "3.4 GB" together, left-to-right, inside an Arabic sentence. */
 export const ltr = (s) => "\u2066" + s + "\u2069";
 export const bytes = (b) => ltr(b < 1000 ? b + " B" : b < 1e6 ? (b / 1024).toFixed(b < 1e4 ? 1 : 0) + " KB" : b < 1e9 ? (b / 2 ** 20).toFixed(1) + " MB" : (b / 2 ** 30).toFixed(1) + " GB");
