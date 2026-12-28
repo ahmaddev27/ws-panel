@@ -56,6 +56,7 @@ jobs:
           python3 checks/autostart.py
           python3 checks/caddyfile.py
           python3 checks/issues.py
+          python3 checks/files.py
 
       - name: Checksum
         run: cd dist && sha256sum ws.py | tee ws.py.sha256
@@ -87,3 +88,5 @@ jobs:
       - run: python checks/caddyfile.py
       # Stand-ins for gh and git in a temp folder: GitHub is not reached.
       - run: python checks/issues.py
+      # A temp folder only: what this user may not do to a file is patched.
+      - run: python checks/files.py

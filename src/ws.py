@@ -3741,6 +3741,18 @@ def fs_read(path, v=""):
         return dict(res, bin=True)
 
 
+def keep_owner(path, st):
+    """Give `path` the owner and group of `st`. False when the panel may not."""
+    now = os.stat(path)
+    if (now.st_uid, now.st_gid) == (st.st_uid, st.st_gid):
+        return True
+    try:
+        os.chown(path, st.st_uid, st.st_gid)
+    except OSError:
+        return False
+    return True
+
+
 def fs_write(path, text, v):
     """Save a text file. `v` is the version the editor read; "" saves over whatever is there."""
     p = Path(os.path.realpath(str(fs_path(path))))
@@ -3760,13 +3772,15 @@ def fs_write(path, text, v):
                 raw = raw.replace(b"\n", b"\r\n")
         tmp = p.with_name(".%s.%s.tmp" % (p.name[:80], secrets.token_hex(3)))
         try:
-            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, st.st_mode & 0o777 if st else 0o644)
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if st else 0o644)
             with os.fdopen(fd, "wb") as f:
                 f.write(raw)
             if st:
-                os.chmod(str(tmp), st.st_mode & 0o7777)
+                if not keep_owner(str(tmp), st):
+                    raise PermissionError
+                os.chmod(str(tmp), st.st_mode & 0o7777)  # after the owner: a change of owner clears set-id bits
             os.replace(str(tmp), str(p))
-        except PermissionError:  # the folder is read-only but the file is not
+        except PermissionError:  # the folder is read-only, or a new file cannot have the old one's owner: write in place
             with contextlib.suppress(OSError):
                 os.unlink(str(tmp))
             with open(str(p), "r+b") as f:
