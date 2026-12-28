@@ -163,7 +163,7 @@ Not planned now. Each one becomes an issue when the owner asks for it.
 | The panel behind a way in that only the web server can open, in place of a port on the server | It changes the install and `ws domain`. Named in the spec, under "What this does not protect against" |
 | More than one user, with roles | The panel is for one person. Being signed in is a shell on the server |
 | Changing the settings of a hosting panel such as aaPanel or Plesk | The tool prints the values, and the owner adds them there |
-| A licence for the code | The owner's decision: [#12] |
+| A licence for the code | The owner decided against one for now: all rights reserved ([#12]). It can be opened later |
 
 ## Going back
 
