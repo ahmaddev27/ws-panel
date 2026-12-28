@@ -20,7 +20,7 @@ cp -a "$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")/." /usr/loc
 # The panel's files, out of the packed file under test: src/ws.py, which most tests run, reads them from dist/.
 python3 - <<'PY'
 import compare
-for name, data in compare.parts("dist/ws.py")[1].items():
+for name, data in compare.parts("dist/ws.py").items():
     if name != "the Python part":
         open("dist/" + name, "wb").write(data)
 PY
