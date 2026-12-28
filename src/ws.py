@@ -4736,14 +4736,16 @@ def end_all(c):
     c.pop("devices", None)
 
 
-def set_password(password, reset=False):
-    """A new password signs every device out. `reset` also removes every other way in."""
+def set_password(password, reset=False, proof=None):
+    """A new password signs every device out. `reset` also removes every other way in. The page passes the `proof`
+    of what it was asked with; a terminal has none."""
     if len(password) < 8:
         raise Err("Use at least 8 characters", "كلمة السر لازم تكون 8 خانات أو أكثر")
     own_panel(need_password=reset)
     salt = secrets.token_bytes(16)
     with locked("panel"):
         c = door_file()
+        must_hold(c, proof)
         c.update(salt=salt.hex(), hash=pw_hash(password, salt).hex())
         end_all(c)
         if reset:
@@ -4769,8 +4771,23 @@ def check_password(password):
         return ""
 
 
+def door_mark():
+    """What a sign-in or a change of the ways in starts from."""
+    c = read_json(PANEL_CFG, {})
+    return {"ended": c.get("ended"), "salt": c.get("salt")}
+
+
+class Stale(Err):
+    """What this was asked with is no longer in the file."""
+
+
+def must_hold(c, proof):
+    if proof and not still_holds(c, proof):
+        raise Stale(NOT_YOU)
+
+
 def still_holds(c, proof):
-    """Is what a sign-in was checked against still in the file, with no sign-out of every device since it began?"""
+    """Is what was checked still in the file, with no sign-out of every device since the mark was read?"""
     if c.get("ended") != proof["ended"]:
         return False
     if "key" in proof:
@@ -4932,7 +4949,7 @@ def passkey_start(host):
             "have": [k["id"] for k in c.get("keys", []) if k.get("rp") == key_name(host)]}
 
 
-def passkey_add(host, d):
+def passkey_add(host, d, proof):
     kid = str(d.get("id") or "")
     if not re.match(r"^[A-Za-z0-9_-]{16,1400}$", kid):
         raise Err("Bad request")
@@ -4941,6 +4958,7 @@ def passkey_add(host, d):
     key_check(host, "webauthn.create", d.get("client"), un64u(d.get("auth")))
     with locked("panel"):
         c = read_json(PANEL_CFG, {})
+        must_hold(c, proof)
         keys = [k for k in c.get("keys", []) if k["id"] != kid][-19:]
         keys.append({"id": kid, "name": " ".join(str(d.get("name") or "").split())[:40] or "?", "pub": b64u(pub), "rp": key_name(host), "at": int(time.time())})
         c["keys"] = keys
@@ -4977,7 +4995,7 @@ def totp_step(secret, code, last=0):
     return 0
 
 
-def totp_on(secret, code):
+def totp_on(secret, code, proof):
     secret = str(secret or "")
     if not re.match(r"^[A-Z2-7]{32}$", secret):
         raise Err("Bad request")
@@ -4987,6 +5005,7 @@ def totp_on(secret, code):
     codes = ["%s-%s" % (secrets.token_hex(2), secrets.token_hex(2)) for _ in range(6)]
     with locked("panel"):
         c = read_json(PANEL_CFG, {})
+        must_hold(c, proof)
         c["totp"] = {"secret": secret, "last": step, "codes": [token_id(x) for x in codes]}
         write_json(PANEL_CFG, c)
     return codes
@@ -5361,8 +5380,9 @@ def door_changed():
     threading.Thread(target=watch_pass, daemon=True).start()
 
 
-def api_do(d, host=""):
+def api_do(d, host="", mark=None):
     """Actions from the page. Long ones return {"job": id}, terminals return {"p", "w"}."""
+    mark = mark or door_mark()
     op, p = str(d.get("op") or ""), str(d.get("p") or "")
     g = lambda k: str(d.get(k) or "")
     kind, _, verb = op.partition(".")
@@ -5487,7 +5507,7 @@ def api_do(d, host=""):
     elif op == "passkey.start":
         return passkey_start(host)
     elif op == "passkey.add":
-        passkey_add(host, d)
+        passkey_add(host, d, mark)
         return {}
     elif op == "passkey.rm":
         with locked("panel"):
@@ -5496,7 +5516,7 @@ def api_do(d, host=""):
             write_json(PANEL_CFG, c)
         return {}
     elif op == "totp.on":
-        codes = totp_on(g("secret"), g("code"))
+        codes = totp_on(g("secret"), g("code"), mark)
         door_changed()
         return {"codes": codes}
     elif op == "totp.off":
@@ -5535,9 +5555,10 @@ def api_do(d, host=""):
             send_paste(pane_target("@", "shell")["pane"], g("text")[:2000])
         return r
     elif op == "password":
-        if not check_password(g("old")):
+        salt = check_password(g("old"))
+        if not salt:
             raise Err("The old password is wrong", "كلمة السر القديمة غلط")
-        set_password(g("new"))
+        set_password(g("new"), proof=dict(mark, salt=salt))
     else:
         raise Err("Unknown action: %s" % op)
     P.cache.clear()
@@ -5691,6 +5712,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         LANG.ar = self.headers.get("X-Lang") == "ar"
         try:
             fn()
+        except Stale as e:
+            self.reply(403, {"error": said(e)})
         except Err as e:
             self.reply(getattr(e, "code", 400), dict(getattr(e, "data", {}), error=said(e)))
         except (BrokenPipeError, ConnectionResetError, socket.timeout):
@@ -5843,6 +5866,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if n > MAX_JSON:
             return self.fail(413, T("That is too much at once", "الطلب كبير كثير"))
         body = self.rfile.read(n)
+        mark = door_mark()  # before the session is looked at, so that no sign-out falls between the two
         if not self.signed_in():
             return
         try:
@@ -5855,7 +5879,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             P.end_session(self.token())
             return self.reply(200, {}, extra=[self.cookie("", 0)])
         if u.path == "/api/do":
-            return self.reply(200, api_do(d, self.host()))
+            return self.reply(200, api_do(d, self.host(), mark))
         if u.path == "/api/fs/write":
             return self.reply(200, fs_write(d.get("path"), str(d.get("text") or ""), str(d.get("v") or "")))
         if u.path not in ("/api/say", "/api/choose", "/api/keys", "/api/resize"):
@@ -5899,7 +5923,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if wait > 0:
                 m = int(wait // 60) + 1
                 return self.reply(429, {"error": said(T("Too many attempts. Wait %d min." % m, "محاولات كثيرة. استنى %d دقيقة." % m))})
-            proof = {"ended": read_json(PANEL_CFG, {}).get("ended")}  # read before the check: see still_holds
+            proof = door_mark()  # read before the check: see still_holds
             try:
                 if isinstance(d.get("key"), dict):
                     proof["key"] = passkey_ok(self.host(), d["key"])
@@ -5919,10 +5943,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 P.wrong(ip)
                 time.sleep(0.4)
                 return self.reply(403, dict(getattr(e, "data", {}), error=said(e)))
-            P.right(ip)
         token = P.new_session(proof)
         if not token:
             return self.reply(403, {"error": said(NOT_YOU)})
+        with P.lock:
+            P.right(ip)
         self.reply(200, {}, extra=[self.cookie(token, SESSION_DAYS * 86400)])
 
     def upload(self, q, n):

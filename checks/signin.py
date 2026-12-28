@@ -463,6 +463,62 @@ ok("warning: turning the code off brings it back within 10 seconds", follows(Tru
 with ws.locked("watch"):
     pass
 
+
+# ---- a change asked from the page is written only if what it was asked with is still in the file
+def ask(cookie, **d):
+    status, data, _ = request("POST", "/api/do", d, cookie=cookie)
+    return status, data
+
+
+def stale(answer):
+    return answer == (403, {"error": str(ws.NOT_YOU)})
+
+
+def fresh(password):
+    set_door()
+    ws.set_password(password)
+    return login(password)[2]
+
+
+changes = (("reset", lambda: cli("web", "reset", answers=["reset-password"] * 2), "reset-password"),
+           ("passwd", lambda: cli("web", "passwd", answers=["passwd-password"] * 2), "passwd-password"),
+           ("signout", lambda: cli("web", "signout"), "page-password"))
+for name, change, after in changes:
+    cookie = fresh("page-password")
+    with meanwhile("check_password", change):
+        answer = ask(cookie, op="password", old="page-password", new="other-password")
+    ok("password op, meanwhile %s: not written" % name, stale(answer) and bool(ws.check_password(after)))
+
+real_parse, real_check = ws.key_parse, ws.key_check
+ws.key_parse, ws.key_check = lambda pub: None, lambda *args: b""
+passkey = {"op": "passkey.add", "id": "A" * 20, "pub": "AAAA", "auth": "AAAA", "name": "Phone"}
+for name, change, _ in changes:
+    cookie = fresh("page-password")
+    with meanwhile("key_check", change):
+        answer = ask(cookie, **passkey)
+    ok("passkey.add, meanwhile %s: not written" % name, stale(answer) and not door().get("keys"))
+    cookie = fresh("page-password")
+    with meanwhile("totp_step", change):
+        answer = ask(cookie, op="totp.on", secret=secret, code=ws.totp(secret, int(time.time() // 30)))
+    ok("totp.on, meanwhile %s: not written" % name, stale(answer) and not door().get("totp"))
+
+cookie = fresh("page-password")
+ok("passkey.add: written when nothing changed", ask(cookie, **passkey)[0] == 200 and door()["keys"][0]["id"] == "A" * 20)
+ok("totp.on: written when nothing changed",
+   ask(cookie, op="totp.on", secret=secret, code=ws.totp(secret, int(time.time() // 30)))[0] == 200 and bool(door().get("totp")))
+with ws.locked("watch"):
+    pass
+ok("password op: written when nothing changed",
+   ask(cookie, op="password", old="page-password", new="other-password")[0] == 200 and bool(ws.check_password("other-password")))
+ws.key_parse, ws.key_check = real_parse, real_check
+
+# ---- a refused sign-in is not a right one: what was counted for the address stays
+fresh("page-password")
+login("wrong-password")
+with meanwhile("check_password", lambda: cli("web", "signout")):
+    ok("refused sign-in: the failure count stays", refused(login("page-password")) and ws.P.fails.get("127.0.0.1", [0])[0] == 1)
+ok("sign-in: the failure count is cleared", login("page-password")[0] == 200 and "127.0.0.1" not in ws.P.fails)
+
 srv.shutdown()
 with contextlib.suppress(OSError):
     shutil.rmtree(str(tmp))
