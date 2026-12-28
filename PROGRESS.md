@@ -12,7 +12,7 @@ Last update: 2026-12-28.
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 4 | 1 | Needs M1 |
 | M4 · Hardening | 9 | 7 | Open. Needs no server |
-| M5 · Sign-in and remembered devices | 13 | 9 | S1 to S5 and S8 to S10 are built. [#19] is next |
+| M5 · Sign-in and remembered devices | 13 | 10 | S1 to S6 and S8 to S10 are built. [#20] is next |
 
 ## What comes next
 

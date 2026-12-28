@@ -2513,8 +2513,9 @@ def tg_setup(token):
     if not chats:
         raise Err("Send any message to @%s in Telegram, then try again" % bot.get("username"),
                   "ابعث أي رسالة للبوت ‎@%s بتيليجرام، وارجع اضغط «اربط»" % bot.get("username"))
-    if read_json(WS_HOME / "telegram.json", {}).get("token"):  # the chat that is left hears of it
-        way_alert(alert_plan(), "telegram")
+    old = alert_plan()
+    if old.token and (old.token, old.chat) != (token, chats[-1]["id"]):  # the chat that is left hears of it
+        way_alert(old, "telegram")
     write_json(home_dir() / "telegram.json", {"token": token, "chat": chats[-1]["id"], "bot": bot.get("username"),
                                              "to": chats[-1].get("first_name") or ""})
     notify(T("Connected. Alerts will arrive here.", "تم الربط. التنبيهات رح توصلك هون."))
@@ -2567,7 +2568,7 @@ def in_thread(fn, *args):
 
 
 def send_telegram(token, chat, text):
-    with contextlib.suppress(Err):  # not tried again: the log line is the trace
+    with contextlib.suppress(Exception):  # nothing is printed from this thread, and the log line is the trace
         tg_call(token, "sendMessage", chat_id=chat, text=text)
 
 
@@ -5667,7 +5668,7 @@ class PanelState:
         while len(self.fails) > 5000:
             self.fails.popitem(last=False)
         self.recent.append(time.time())
-        del self.recent[:-101]  # all that is read: whether there are more than 100, and the last one
+        del self.recent[:-10000]  # enough to say how many there were in the hour, and it cannot grow without end
 
     def many_wrong(self):
         """How many wrong attempts the owner is to hear of now, or 0: more than 100 in an hour, once a day."""

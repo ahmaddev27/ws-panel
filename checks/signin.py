@@ -1025,7 +1025,10 @@ ok("address: every IPv4 loopback address is this server", ws.network("127.8.9.1"
 guarded("known-password")
 for i in range(500):
     ws.P.wrong("198.51.%d.%d" % divmod(i, 250))
-ok("many wrong attempts: no more times are kept than are read", len(ws.P.recent) == 101 and ws.P.may_try("203.0.113.10") > 0)
+counted_all = len(ws.P.recent) == 500
+ws.P.recent = [time.time()] * 10000
+ws.P.wrong("198.51.100.1")
+ok("many wrong attempts: all are counted, up to 10 000 times kept", counted_all and len(ws.P.recent) == 10000 and ws.P.may_try("203.0.113.10") > 0)
 edit(lambda c: c.update(seen={"2001:db8::1": 1, "2001:db8:1:": 1, "192.0.2.7": 1}))  # as an earlier version wrote them
 ok("known addresses: the ones kept by an earlier version stay known",
    [ws.P.may_try(a) == 0 for a in ("2001:db8:0:0", "2001:db8:1:0", "192.0.2.7", "2001:db8:2:0")] == [True, True, True, False])
@@ -1158,6 +1161,9 @@ ok("Telegram: Disconnect still reaches it", ask(cookie, op="telegram.rm")[0] == 
    and changed("Telegram was disconnected.", NEW_BOT) and not (ws.WS_HOME / "telegram.json").exists())
 ok("Telegram: a first connection tells of no change", ask(cookie, op="telegram.set", token=NEW_BOT)[0] == 200
    and until(lambda: messages()) and not messages(CHANGED))
+heard.clear()
+ok("Telegram: the same bot and chat again tell of no change", ask(cookie, op="telegram.set", token=NEW_BOT)[0] == 200
+   and until(lambda: messages()) and not until(lambda: messages(CHANGED), 0.3))
 
 hook("exec sleep 20")
 connect()
@@ -1190,8 +1196,10 @@ ok("many wrong: one message after the 101st", until(lambda: messages() == [many]
 send(answer(secret=OTHER), "203.0.113.22")
 ok("many wrong: no second one that day", not until(lambda: len(messages()) > 1, 0.3))
 ws.P.told_many -= 86401
+for i in range(50):
+    ws.P.wrong("198.51.101.%d" % i)
 send(answer(secret=OTHER), "203.0.113.23")
-ok("many wrong: a day later, again", until(lambda: len(messages()) == 2))
+ok("many wrong: a day later, again, with the number there were", until(lambda: messages()[1:] == [many.replace("101", "153")]))
 (ws.WS_HOME / "telegram.json").unlink()
 silent.close()
 
