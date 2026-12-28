@@ -3,17 +3,18 @@ import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { cx, get, L, post, project, refresh, store, titleOf, useLoop, useStore } from "./lib.js";
 import { appName, Btn, Field, Icon, SheetHost, Toasts, Wait } from "./parts.jsx";
-import { usePasskey, openLooks } from "./apps/settings.jsx";
+import { offerPasskey, usePasskey, openLooks } from "./apps/settings.jsx";
 import { needs } from "./apps/overview.jsx";
 import { Shell } from "./shell.jsx";
 
 function Login() {
   const [pw, setPw] = useState(""), [code, setCode] = useState(""), [ask, setAsk] = useState(false), [err, setErr] = useState(""), [busy, setBusy] = useState(false), [how, setHow] = useState({});
-  useEffect(() => { get("/api/hello").then(setHow, () => {}); }, []);
+  // asked again while the form shows, so the Face ID button comes when the connection does
+  useLoop(async () => { try { setHow(await get("/api/hello")); return 60000; } catch { return 3000; } }, []);
   const face = how.passkey && window.PublicKeyCredential && window.isSecureContext;
   async function enter(e) {
     e.preventDefault(); setBusy(true); setErr("");
-    try { await post("/api/login", { password: pw, code }); await refresh(); } catch (x) { if (x.data?.need === "code") setAsk(true); if (!(x.data?.need && !ask)) setErr(x.message); }
+    try { await post("/api/login", { password: pw, code }); await refresh(); offerPasskey(); } catch (x) { if (x.data?.need === "code") setAsk(true); if (!(x.data?.need && !ask)) setErr(x.message); }
     setBusy(false);
   }
   async function touchIt() { setErr(""); setBusy(true); try { await usePasskey(); await refresh(); } catch (x) { if (x.name !== "NotAllowedError") setErr(x.message); } setBusy(false); }

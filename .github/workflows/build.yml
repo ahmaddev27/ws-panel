@@ -58,6 +58,7 @@ jobs:
           python3 checks/issues.py
           python3 checks/signin.py
           node checks/lang.mjs
+          node checks/page.mjs
 
       - name: Checksum
         run: cd dist && sha256sum ws.py | tee ws.py.sha256

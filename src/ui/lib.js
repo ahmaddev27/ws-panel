@@ -68,7 +68,8 @@ export function parseRoute() {
 }
 export const link = (p, app) => "#/" + encodeURIComponent(p || "") + (app ? "/" + encodeURIComponent(app) : "");
 export function go(p, app) { location.hash = link(p, app); }
-window.addEventListener("hashchange", () => store.set({ route: parseRoute(), sheet: null, pop: null }));
+// leaving the screen closes a sheet as its X does
+window.addEventListener("hashchange", () => { store.s.sheet?.done?.(false); store.set({ route: parseRoute(), sheet: null, pop: null }); });
 
 // ---- messages and dialogs
 let tid = 0;
