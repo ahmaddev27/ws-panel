@@ -140,6 +140,8 @@ ws                                 # the state of the projects
 ws open shop                       # go into the tmux session of the project
 ws web restart                     # start the panel again
 ws web passwd                      # you forgot the password
+ws web signout                     # sign every device out of the panel
+ws web reset                       # lost phone and no spare codes: start again with a new password
 ws doctor                          # what the server is missing
 ws domain panel.example.com        # set the address or change it
 ws domain off                      # take the panel off the internet

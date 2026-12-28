@@ -56,6 +56,7 @@ jobs:
           python3 checks/autostart.py
           python3 checks/caddyfile.py
           python3 checks/issues.py
+          python3 checks/signin.py
           node checks/lang.mjs
 
       - name: Checksum
@@ -112,3 +113,5 @@ jobs:
       - run: python checks/caddyfile.py
       # Stand-ins for gh and git in a temp folder: GitHub is not reached.
       - run: python checks/issues.py
+      # The panel answers on a free port of 127.0.0.1 inside the check, with its settings in a temp folder.
+      - run: python checks/signin.py
