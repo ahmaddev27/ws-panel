@@ -75,6 +75,8 @@ jobs:
       - name: Sign-in (door1)
         if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
         run: |
+          # the warning that door1 looks for comes with the next look at the server: cron's here, a minute in the panel
+          bash test/rig/fresh.sh ws watch
           bash .github/run-test.sh door1 python3 test/door1.py
           grep -qE '^ok [0-9]+ bad 0$' /tmp/ci/door1.log
 
