@@ -11,13 +11,8 @@ Last update: 2026-12-28.
 | M1 · First install on a real server | 19 | 8 | The panel is installed. [#4] is next. [#3], the address, waits for M5 |
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 4 | 1 | Needs M1 |
-<<<<<<< HEAD
 | M4 · Hardening | 9 | 6 | Open. Needs no server |
-| M5 · Sign-in and remembered devices | 13 | 1 | The owner accepted the spec's answers. [#14] is first |
-=======
-| M4 · Hardening | 9 | 4 | Open. Needs no server |
 | M5 · Sign-in and remembered devices | 13 | 4 | S1 to S3 are built. [#17] is next |
->>>>>>> origin/main
 
 ## What comes next
 
@@ -170,13 +165,10 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 - 2026-12-28: The owner said yes to the design and it is built: the Tasks screen of a project shows its GitHub
   issues under their milestones, and a note can be made into an issue. Checked with a stand-in `gh` only.
 - 2026-12-28: [#9] and [#10]: the build runs on Windows, and the page starts in the language of the phone.
-<<<<<<< HEAD
-- 2026-12-28: [#29] and [#30] are done: a zip download is checked for size and room before it is written, and
-  the editor's save keeps a file's owner, group and mode.
-=======
 - 2026-12-28: The first three sign-in tasks are built ([#14], [#15], [#16]): `ws web reset` and `ws web signout`,
   the Browser screen follows a sign-out, and the warning stays while the password alone opens the panel.
->>>>>>> origin/main
+- 2026-12-28: [#29] and [#30] are done: a zip download is checked for size and room before it is written, and
+  the editor's save keeps a file's owner, group and mode.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
