@@ -112,7 +112,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 | S3 The warning stays while the password alone opens the panel | ✅ [#16] | `checks/signin.py` in the build check on Python 3.8 and 3.13: a panel on a free local port in a temporary folder, with the command run in another process. The warning is on and off in each case of the spec. An independent review, whose findings were fixed in the same pull request. Not tried on a phone or on a real server |
 | S4 A device stays signed in while it is used | ✅ 2026-12-28 | `checks/signin.py`: the record and the device names, renewal at most once an hour and without waiting for the lock, the 90-day limit, 20 devices, sessions from before the change, and records dropped with their sessions. Run on Windows with stand-ins for the POSIX modules, where only the file-mode case fails; the build check runs it on Python 3.8 and 3.13. The 2.0.1 file was run by hand on the same settings. The page was not built here, and nothing was tried on a phone |
 | S5 Settings lists the signed-in devices | ✅ 2026-12-28 | [#18]. `checks/signin.py`: the list, signing out one device or all the others, keys of another address and `ws web devices`. `checks/page.mjs`: the texts of a row and of a key. The demo's list was opened in headless Chrome at 390 px, in English and Arabic, light and dark, with five rows: nothing is cut and "Sign out" removes a row. The one-device case and the key menu were not opened. Run on Windows with stand-ins for the POSIX modules, where the file-mode case and the two lock cases fail. Not looked at on a phone |
-| S6 A message at every sign-in and when a way in changes | ⬜ [#19] | |
+| S6 A message at every sign-in and when a way in changes | ✅ 2026-12-28 [#19] | `checks/signin.py`, with a program that writes what it gets and a stand-in for Telegram: each sign-in, each change of a way in, a program that hangs, a Telegram that never answers, more than 100 wrong attempts. The page builds; the line under the device list was not looked at in a browser |
 | S7 🔒 Wrong codes are counted for the panel as a whole | ⬜ [#20] | |
 | S8 Offer Face ID right after a password sign-in | ✅ 2026-12-28 | [#21]. `checks/page.mjs` in the build check: when the question shows and what answers it. The line **Offer** of the test plan in headless Chrome at 390 px with a virtual authenticator, against the panel's request handler with made-up state. Not looked at on a phone |
 | S9 The page around a sign-out | ✅ 2026-12-28 | [#22]. `checks/page.mjs` in the build check: a lost session, an own sign-out and a request with no answer. The line **Around a sign-out** of the test plan in headless Chrome at 390 px, the form with the line in both languages, light and dark. Not looked at on a phone |
@@ -181,6 +181,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
   prints the same list.
 - 2026-12-28: [#23]: a passkey meets only the wait of its own address, challenges are signed with a key made at start,
   and only an address is counted as one.
+- 2026-12-28: [#19]: every sign-in and every change of a way in sends a message to the program `~/.ws/notify` and to
+  Telegram and is written to the log, and more than 100 wrong sign-ins in an hour send one, once a day.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2

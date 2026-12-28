@@ -62,7 +62,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from collections import OrderedDict
+from collections import OrderedDict, namedtuple
 from pathlib import Path
 
 VERSION = "2.0.1"
@@ -2513,6 +2513,8 @@ def tg_setup(token):
     if not chats:
         raise Err("Send any message to @%s in Telegram, then try again" % bot.get("username"),
                   "ابعث أي رسالة للبوت ‎@%s بتيليجرام، وارجع اضغط «اربط»" % bot.get("username"))
+    if read_json(WS_HOME / "telegram.json", {}).get("token"):  # the chat that is left hears of it
+        way_alert(alert_plan(), "telegram")
     write_json(home_dir() / "telegram.json", {"token": token, "chat": chats[-1]["id"], "bot": bot.get("username"),
                                              "to": chats[-1].get("first_name") or ""})
     notify(T("Connected. Alerts will arrive here.", "تم الربط. التنبيهات رح توصلك هون."))
@@ -2545,6 +2547,72 @@ def notify(text):
             tg_call(tg["token"], "sendMessage", chat_id=tg["chat"], text=text)
             sent = True
     return sent
+
+
+# `notify` runs the program first and reads telegram.json after it: whoever just got in could remove the file meanwhile.
+# An alert about the way in is therefore sent with what was read beforehand, to both channels at the same moment.
+Plan = namedtuple("Plan", "ar program token chat")
+Sending = namedtuple("Sending", "telegram program")  # the thread of each channel, or None
+
+
+def alert_plan():
+    tg = read_json(WS_HOME / "telegram.json", {})
+    return Plan(saved_ar(), alert_hook(), tg.get("token"), tg.get("chat"))
+
+
+def in_thread(fn, *args):
+    thread = threading.Thread(target=fn, args=args)
+    thread.start()
+    return thread
+
+
+def send_telegram(token, chat, text):
+    with contextlib.suppress(Err):  # not tried again: the log line is the trace
+        tg_call(token, "sendMessage", chat_id=chat, text=text)
+
+
+def run_program(program, text):
+    with contextlib.suppress(OSError):
+        sh([str(program), text], timeout=30)
+
+
+def alert_send(plan, text):
+    """Start the sends and return at once. A command has to wait for them: see `wait_sent`."""
+    text = text.ar if plan.ar and isinstance(text, T) else str(text)
+    return Sending(in_thread(send_telegram, plan.token, plan.chat, text) if plan.token else None,
+                   in_thread(run_program, plan.program, text) if plan.program else None)
+
+
+def wait_sent(sending):
+    for thread in filter(None, sending):
+        thread.join()
+
+
+WAY_CHANGES = {
+    "passkey.add": T("Face ID or fingerprint added.", "انضافت بصمة أو Face ID."),
+    "passkey.rm": T("Face ID or fingerprint removed.", "انشالت بصمة أو Face ID."),
+    "totp.on": T("the code from an app was turned on.", "اشتغل كود من تطبيق."),
+    "totp.off": T("the code from an app was turned off.", "انطفى كود من تطبيق."),
+    "password": T("the password was changed.", "تغيّرت كلمة السر."),
+    "telegram": T("Telegram was disconnected.", "انفك ربط تيليجرام."),
+    "reset": T("everything was reset over SSH. Only the new password opens it now.",
+               "انمسح كل إشي من SSH. هلأ بتفتح بكلمة السر الجديدة بس."),
+}
+
+
+def way_alert(plan, what):
+    """A way in changed. `plan` is read before the change."""
+    end = WAY_CHANGES[what]
+    text = T("The way into your panel changed: " + end, "تغيّرت طريقة الدخول للوحتك: " + end.ar)
+    event(text)
+    return alert_send(plan, text)
+
+
+def many_wrong_alert(count):
+    text = T("Many wrong sign-ins on your panel in the last hour: %d." % count,
+             "محاولات دخول غلط كثير على لوحتك بآخر ساعة: %d." % count)
+    event(text, kind="warn")
+    alert_send(alert_plan(), text)
 
 
 def panel_ready():
@@ -5179,7 +5247,37 @@ def end_device(short, me, mark):
         raise Err("That device is already signed out", "الجهاز طالع من قبل")
 
 
-WAYS_IN = {"key": "with Face ID or fingerprint", "pw": "with the password", "code": "with the password and a code"}
+WAYS_IN = {"key": T("with Face ID or fingerprint", "بالبصمة أو Face ID"), "pw": T("with the password", "بكلمة السر"),
+           "code": T("with the password and a code", "بكلمة السر وكود")}
+HERE = ("", "127.0.0.1", "::1")  # no address was stored, or the request was made on this server
+LRM = "\u200e"  # in plain Arabic text, keeps a Latin name or an address in its order
+
+
+def sign_in_text(device):
+    """(the line for the log, the whole alert) for the record of a device that signs in."""
+    name, ip, way = device["name"], device["ip"], WAYS_IN[device["how"]]
+    ar_name = LRM + name + LRM if name else "جهاز مش معروف"
+    en_ip, ar_ip = ("this server", "السيرفر نفسه") if ip in HERE else (ip, LRM + ip + LRM)
+    line = T("Sign-in to your panel: %s, %s, from %s." % (name or "Unknown device", way, en_ip),
+             "دخول على لوحتك: %s، %s، من %s." % (ar_name, way.ar, ar_ip))
+    return line, T(line + " Not you? Sign it out in Settings now, then over SSH run: ws web reset",
+                   line.ar + " مش إنت؟ طلّعه من الإعدادات هلأ، وبعدها من SSH شغّل: ws web reset")
+
+
+def sign_in_ready(device):
+    """Log a sign-in and fix what will be sent about it: (the plan, the text)."""
+    line, text = sign_in_text(device)
+    event(line)
+    return alert_plan(), text
+
+
+SIGN_IN_WAIT = 1.5  # for Telegram, before the session is made
+
+
+def send_before_session(plan, text):
+    telegram = alert_send(plan, text).telegram
+    if telegram:
+        telegram.join(SIGN_IN_WAIT)  # when it is slower, the send goes on with the token it holds
 
 
 def on_screen(text):
@@ -5195,7 +5293,7 @@ def device_line(d):
     name = (on_screen(d["name"]) or "Unknown device") + (" (home screen)" if d["app"] else "")
     ip = on_screen(d["ip"])
     return "%-32s %-28s signed in %s   last used %s   %s" % (
-        name, WAYS_IN.get(d["how"], "?"), when(d["at"]), when(d["used"]), "this server" if ip in ("", "127.0.0.1", "::1") else ip)
+        name, WAYS_IN.get(d["how"], "?"), when(d["at"]), when(d["used"]), "this server" if ip in HERE else ip)
 
 
 def print_devices():
@@ -5510,6 +5608,7 @@ class PanelState:
         self.jobs = OrderedDict()
         self.fails = OrderedDict()  # {address: [wrong attempts, may try again at]}
         self.recent = []            # when the last wrong attempts happened, from anywhere
+        self.told_many = 0          # when the owner was last told that they are many
         self.salt = None            # of the password the two above were counted against
         self.cache = {}
         self.files = {}
@@ -5569,6 +5668,14 @@ class PanelState:
             self.fails.popitem(last=False)
         self.recent.append(time.time())
         del self.recent[:-101]  # all that is read: whether there are more than 100, and the last one
+
+    def many_wrong(self):
+        """How many wrong attempts the owner is to hear of now, or 0: more than 100 in an hour, once a day."""
+        now = time.time()
+        if len(self.recent) <= 100 or now - self.told_many < 86400:
+            return 0
+        self.told_many = now
+        return len(self.recent)
 
     def right(self, ip):
         self.fails.pop(ip, None)
@@ -5845,12 +5952,16 @@ def door_changed():
     threading.Thread(target=watch_pass, daemon=True).start()
 
 
+PAGE_CHANGES = ("passkey.add", "passkey.rm", "totp.on", "totp.off", "password", "telegram.rm")
+
+
 def api_do(d, host="", mark=None, me=""):
     """Actions from the page. Long ones return {"job": id}, terminals return {"p", "w"}."""
     mark = mark or door_mark()
     op, p = str(d.get("op") or ""), str(d.get("p") or "")
     g = lambda k: str(d.get(k) or "")
     kind, _, verb = op.partition(".")
+    plan = alert_plan() if op in PAGE_CHANGES else None  # read before the change: it may remove what sends the alert
     if op == "project.new":
         f = {k: g(k) for k in ("title", "space", "client", "account")}
         return P.job(op, lambda out: proj_new(g("name"), g("repo"), bool(d.get("create")), g("link"), out, d.get("sure") is True, **f))
@@ -5973,12 +6084,16 @@ def api_do(d, host="", mark=None, me=""):
         return passkey_start(host)
     elif op == "passkey.add":
         passkey_add(host, d, mark)
+        way_alert(plan, op)
         return {}
     elif op == "passkey.rm":
         with locked("panel"):
             c = read_json(PANEL_CFG, {})
-            c["keys"] = [k for k in c.get("keys", []) if k["id"] != g("id")]
+            keys = c.get("keys", [])
+            c["keys"] = [k for k in keys if k["id"] != g("id")]
             save_panel(c)
+        if len(c["keys"]) < len(keys):
+            way_alert(plan, op)
         return {}
     elif op == "device.end":
         end_device(g("id"), me, mark)
@@ -5988,13 +6103,16 @@ def api_do(d, host="", mark=None, me=""):
         return {}
     elif op == "totp.on":
         codes = totp_on(g("secret"), g("code"), mark)
+        way_alert(plan, op)
         door_changed()
         return {"codes": codes}
     elif op == "totp.off":
         with locked("panel"):
             c = read_json(PANEL_CFG, {})
-            c.pop("totp", None)
+            was_on = c.pop("totp", None)
             save_panel(c)
+        if was_on:
+            way_alert(plan, op)
         door_changed()
         return {}
     elif op == "claude.update":
@@ -6014,6 +6132,7 @@ def api_do(d, host="", mark=None, me=""):
     elif op == "telegram.rm":
         with contextlib.suppress(OSError):
             (WS_HOME / "telegram.json").unlink()
+            way_alert(plan, "telegram")
     elif op == "notify.test":
         if not notify(T("A test alert from %s" % socket.gethostname(), "تجربة تنبيه من %s" % socket.gethostname())):
             raise Err("No alert channel works", "ما وصل التنبيه. تأكد من ربط تيليجرام.")
@@ -6030,6 +6149,7 @@ def api_do(d, host="", mark=None, me=""):
         if not salt:
             raise Err("The old password is wrong", "كلمة السر القديمة غلط")
         set_password(g("new"), proof=dict(mark, salt=salt))
+        way_alert(plan, op)
     else:
         raise Err("Unknown action: %s" % op)
     P.cache.clear()
@@ -6407,11 +6527,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(403, {"error": said(e)})
         with P.lock:  # one attempt at a time
             status, answer, proof, how = self.attempt(d, key, ip)
+            many = P.many_wrong()
+            if status == 200:
+                device = self.device(d, how, ip)
+                plan, text = sign_in_ready(device)
+        if many:
+            many_wrong_alert(many)
         if status != 200:
             if answer.pop("wrong", False):
                 time.sleep(0.4)  # outside the lock: it slows this connection, not the other sign-ins
             return self.reply(status, answer)
-        token = P.new_session(self.device(d, how, ip), proof)
+        send_before_session(plan, text)  # before whoever signed in holds a session that could stop it
+        token = P.new_session(device, proof)
         if not token:
             return self.reply(403, {"error": said(NOT_YOU)})
         with P.lock:
@@ -6795,12 +6922,16 @@ def cmd_door(action):
         print("Every device is signed out of the panel. The password, Face ID and the code from an app are as they were.")
         return
     own_panel(need_password=action == "reset")  # say no before asking for anything
-    set_password(ask_password(), reset=action == "reset")
+    password = ask_password()
+    plan = alert_plan()
+    set_password(password, reset=action == "reset")
+    sending = way_alert(plan, "password" if action == "passwd" else "reset")
     if action == "passwd":
         print("Saved. Everyone is signed out of the panel.")
-        return
-    print("Saved. Face ID and fingerprint keys and the code from an app are removed, and every device is signed out.\n"
-          "The panel now opens with the new password alone, until you add Face ID and the code again in Settings.")
+    else:
+        print("Saved. Face ID and fingerprint keys and the code from an app are removed, and every device is signed out.\n"
+              "The panel now opens with the new password alone, until you add Face ID and the code again in Settings.")
+    wait_sent(sending)  # its threads would end with the command
 
 
 def cmd_account(a):
