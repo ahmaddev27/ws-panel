@@ -8,7 +8,7 @@ Last update: 2026-12-28.
 | Milestone | Tasks | Done | State |
 |---|---|---|---|
 | M0 · Repository and baseline | 10 | 10 | Done |
-| M1 · First install on a real server | 19 | 7 | The panel is installed and answers on the server only. [#3], the address, is next |
+| M1 · First install on a real server | 19 | 8 | The panel is installed. [#4] is next. [#3], the address, waits for M5 |
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 3 | 0 | Needs M1 |
 | M4 · Hardening | 9 | 2 | Open. Needs no server |
@@ -18,7 +18,7 @@ Last update: 2026-12-28.
 
 | Who | What |
 |---|---|
-| 👤 The owner | A name for the panel ([#1], T1.5). Then [#3]: the address and https, after a new snapshot. Then [#4] |
+| 👤 The owner | [#4]: the first fifteen minutes. [#3], the address, after M5 |
 | Claude | M5 from [#14] on, and the rest of M4. Each change is a pull request that closes its issue |
 
 Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 details in a private advisory.
@@ -46,7 +46,7 @@ Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 de
 | T1.2 👤 System and memory | ✅ [#1] | The owner sent the output: Ubuntu 24.04, Python 3.12, more than 1.5 GB available |
 | T1.3 👤 What answers on ports 80 and 443 | ✅ [#1] | The owner sent the output of the `ss` command |
 | T1.4 👤 The site, before | ✅ [#1] | The owner. The site's containers were listed with their start times before the setup |
-| T1.5 👤 Names and passwords | ⬜ [#1] | The owner chose the two passwords himself. The name for the panel is not chosen yet |
+| T1.5 👤 Names and passwords | ✅ [#1] | The owner, 2026-12-28: he chose the two passwords and the name himself |
 | T1.6 👤 Download the file and check it | ✅ [#2] | The owner: release v2.0.1, and `sha256sum -c` printed `ws.py: OK` |
 | T1.7 👤 The user `dev`, and the setup | ✅ [#2] | The owner sent the end of the screen: `The panel is running.`, with `no` as the address. The first run of 2.0.1 on a real server |
 | T1.8 👤 Check | ✅ [#2] | The owner sent the output: `ws doctor` shows only the two expected `!!` lines, `ws domain` says this server only, the cron table has the two lines, and apt's history shows that the setup installed `gh` and changed no other package. The site's database was not restarted |
@@ -129,6 +129,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 | 2026-12-26 | Tasks are GitHub issues under milestones. MILESTONES.md is the plan and this file is the record | The owner asked for issues. It replaces the first choice, a task list in files only |
 | 2026-12-26 | Release v2.0 is the handed-over file itself, not a new build | Claude. It is the file that its author tested, and a new build differs in its bytes (#8) |
 | 2026-12-28 | No licence: all rights reserved. The README says so in its own section | The owner ([#12]) |
+| 2026-12-28 | The address ([#3]) comes after the sign-in work of M5 | The owner, on Claude's advice |
 | 2026-12-28 | The first four commits keep their author address | The owner. Rewriting them would change every commit and both releases |
 | 2026-12-27 | Release 2.0.1 is built by GitHub from `main` and holds [#27] and [#28]. The install uses it instead of 2.0 | The owner. Nobody has run this build on a real machine: its two changes were checked with stand-ins only |
 | 2026-12-26 | Sign-in: no code by e-mail. Face ID is the daily way in, the password with a code from an app is the spare one, and a device is remembered by its session | Proposed by Claude in the spec. The owner accepted it, with the six recommended answers of [#13], on 2026-12-27 |
@@ -157,6 +158,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 - 2026-12-28: The owner decided the licence: none, all rights reserved. [#12] is closed.
 - 2026-12-28: The owner did [#1] and [#2] on his server with release v2.0.1: the first run of that build on a real
   machine. The panel runs and answers on the server only. What was there before was not restarted by it.
+- 2026-12-28: The owner chose a name for the panel: [#1] is closed. [#3] moves behind M5.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
