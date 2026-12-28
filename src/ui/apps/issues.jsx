@@ -49,10 +49,10 @@ function Group({ p, m, rows, done }) {
 export function Issues({ p, gh }) {
   const { data: d, error, load } = gh, again = () => load({ fresh: 1 });
   if (!d) return error ? <Problem text={error} retry={again} /> : <Wait />;
-  if (!d.connected) return <p class="say">{L("GitHub is not connected.", "حساب GitHub مش مربوط.")} <button type="button" class="linkish" onClick={() => go("", "settings")}>{L("Open Settings", "افتح الإعدادات")}</button></p>;
+  if (!d.connected) return <p class="say">{d.error || L("GitHub is not connected.", "حساب GitHub مش مربوط.")} <button type="button" class="linkish" onClick={() => go("", "settings")}>{L("Open Settings", "افتح الإعدادات")}</button></p>;
   const groups = [...d.milestones, { n: 0 }].map((m) => ({ m, rows: d.issues.filter((i) => i.milestone === m.n) })).filter((g) => g.m.n || g.rows.length);
   const add = () => openSheet({ title: L("New issue", "issue جديد"), body: <NewIssue p={p} milestones={d.milestones} done={load} /> });
-  return <section class="ghblock"><header class="ghhead"><h2>Issues</h2><Btn icon="plus" disabled={!!d.error} onClick={add}>{L("New issue", "issue جديد")}</Btn></header>
+  return <section class="ghblock"><header class="ghhead"><h2>{L("Issues", "الـ issues")}</h2><Btn icon="plus" disabled={!!d.error} onClick={add}>{L("New issue", "issue جديد")}</Btn></header>
     {d.error && <Problem text={d.error} retry={again} />}
     {groups.map((g) => <Group key={g.m.n} p={p} m={g.m} rows={g.rows} done={load} />)}
     {!groups.length && !d.error && <p class="say">{L("No open issues.", "ما في issues مفتوحة.")}</p>}</section>;

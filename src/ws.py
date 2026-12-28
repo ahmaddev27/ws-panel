@@ -1249,8 +1249,9 @@ def task_issue(name, d):
         raise Err("That task is gone", "هالمهمة مش موجودة")
     text = row[0]["t"]
     new = issue_new(issue_repo(name), text, text if len(text) > 200 else "", d.get("milestone"))
-    with contextlib.suppress(Err):  # removed meanwhile: the issue is made all the same
-        task_op(name, "rm", d)
+    with edit_state() as s:  # a note that was changed meanwhile stays: its new words are not in the issue
+        rows = s.setdefault("projects", {}).setdefault(name, {}).setdefault("tasks", [])
+        rows[:] = [r for r in rows if not (r["id"] == d.get("id") and r["t"] == text)]
     return new
 
 

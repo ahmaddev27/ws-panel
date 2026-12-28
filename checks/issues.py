@@ -171,6 +171,19 @@ ok("note: its text is the title, under the milestone", "title=Smaller photos" in
 ok("note: removed once the issue exists", notes() == [b])
 do("task.issue", id=b)
 ok("long note: nothing of its text is lost", "body=" + "z" * 400 in calls()[-1] and not notes())
+moved, real = note("First wording"), ws.issue_new
+
+
+def meanwhile(*a):
+    ws.task_op("shop", "set", {"id": moved, "t": "Second wording"})
+    return real(*a)
+
+
+ws.issue_new = meanwhile
+do("task.issue", id=moved)
+ws.issue_new = real
+ok("changed meanwhile: the note stays with its new words", notes() == [moved] and "title=First wording" in calls()[-1])
+ws.task_op("shop", "rm", {"id": moved})
 kept = note("Stays here")
 mode("fail")
 ok("refused: the error is shown", refuses(lambda: do("task.issue", id=kept)))
