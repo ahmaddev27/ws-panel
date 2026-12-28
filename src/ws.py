@@ -212,16 +212,29 @@ def read_json(path, default):
         return default
 
 
-def write_private(path, text, mode=0o600):
+def write_private(path, text, mode=0o600, sync=False):
     tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    with os.fdopen(fd, "wb") as f:
-        f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
-    os.replace(tmp, str(path))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
+            if sync:
+                f.flush()
+                os.fsync(f.fileno())
+        os.replace(tmp, str(path))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
-def write_json(path, data):
-    write_private(path, json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False))
+def write_json(path, data, sync=False):
+    write_private(path, json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False), sync=sync)
+
+
+def save_panel(c):
+    """panel.json holds the password, the address and the port: torn by a power cut, it would be read as empty."""
+    write_json(PANEL_CFG, c, sync=True)
 
 
 def home_dir():
@@ -4822,7 +4835,7 @@ def cmd_domain(name):
             with locked("panel"):
                 c = read_json(PANEL_CFG, {})
                 c["also"] = also
-                write_json(PANEL_CFG, c)
+                save_panel(c)
             restart_panel()
         input("Press Enter when it is there. ")
     print("\nWaiting for the certificate ...", flush=True)
@@ -4841,7 +4854,7 @@ def cmd_domain(name):
     with locked("panel"):
         c = read_json(PANEL_CFG, {})
         c["url"] = "https://" + name
-        write_json(PANEL_CFG, c)
+        save_panel(c)
     if why:
         raise Err("https://%s does not answer yet: %s\nCheck that your hosting company's firewall lets ports 80 and 443 in, then run this again." % (name, why))
     print("\nYour panel is ready. Open this on your phone:\n\n    https://%s\n" % name)
@@ -4865,7 +4878,7 @@ def domain_off():
         c = read_json(PANEL_CFG, {})
         name = (c.pop("url", None) or "").replace("https://", "")
         also = c.pop("also", None)
-        write_json(PANEL_CFG, c)
+        save_panel(c)
     if name and ACME in root_out(["cat", "/etc/letsencrypt/renewal/%s.conf" % name])[1]:  # the certificate that was made for the panel
         root_out(["certbot", "delete", "--non-interactive", "--cert-name", name])
     if os.path.isdir(ACME):
@@ -4895,7 +4908,10 @@ STATIC = dict({"/" + n: n for n in FILES[1:]}, **{"/": "index.html"})
 MAX_JSON = 4 * 2 ** 20
 MAX_UPLOAD = 40 * 2 ** 20
 MAX_FILE = 4 * 2 ** 30
-SESSION_DAYS = 30
+SESSION_DAYS = 30  # without use
+SESSION_MAX_DAYS = 90  # from the sign-in, never extended
+USED_EVERY = 3600  # seconds between two writes of a device's last use
+MAX_DEVICES = 20
 SESSION_CHECK = 10  # seconds between two looks at the session of an open Browser screen
 
 
@@ -4980,7 +4996,7 @@ def set_password(password, reset=False, proof=None):
         if reset:
             c.pop("totp", None)
             c.pop("keys", None)
-        write_json(PANEL_CFG, c)
+        save_panel(c)
 
 
 def sign_out_all():
@@ -4988,7 +5004,7 @@ def sign_out_all():
     with locked("panel"):
         c = door_file()
         end_all(c)
-        write_json(PANEL_CFG, c)
+        save_panel(c)
 
 
 def check_password(password):
@@ -5030,6 +5046,61 @@ def token_id(token):
 
 def session_live(sid):
     return read_json(PANEL_CFG, {}).get("sessions", {}).get(sid, 0) > time.time()
+
+
+# `sessions` holds a number for each token's hash, the expiry, which is all that version 2.0 understands. What else is
+# known about a signed-in device is under `devices`, by the same hash.
+
+DEVICE_NAMES = (("iPhone", ("iPhone",)), ("iPad", ("iPad",)), ("Android", ("Android",)), ("Windows", ("Windows",)),
+                ("Mac", ("Macintosh", "Mac OS X")), ("Linux", ("Linux", "X11")))
+BROWSER_NAMES = (("Edge", ("Edg",)), ("Firefox", ("Firefox", "FxiOS")), ("Chrome", ("Chrome", "CriOS")), ("Safari", ("Safari",)))
+
+
+def device_name(ua):
+    """A label like "iPhone · Safari", out of fixed words only: the visitor chooses the header."""
+    found = (next((name for name, signs in names if any(x in ua for x in signs)), "") for names in (DEVICE_NAMES, BROWSER_NAMES))
+    return " · ".join(x for x in found if x)
+
+
+def as_address(ip):
+    """`ip` when it is an address, else "". An IPv6 visitor comes as the first four groups, its network."""
+    for whole in (ip, ip + "::"):
+        with contextlib.suppress(ValueError):
+            if "%" not in whole:  # a zone may hold any text
+                ipaddress.ip_address(whole)
+                return ip
+    return ""
+
+
+def tidy_sessions(c, now):
+    """Drop sessions that ran out, and records without a session."""
+    c["sessions"] = {k: v for k, v in c.get("sessions", {}).items() if v > now}
+    c["devices"] = {k: v for k, v in c.get("devices", {}).items() if k in c["sessions"]}
+
+
+def last_use(c, sid):
+    """A session without a record counts from its sign-in."""
+    record = c["devices"].get(sid)
+    return record["used"] if record else c["sessions"][sid] - SESSION_DAYS * 86400
+
+
+def cap_sessions(c, new):
+    """Keep MAX_DEVICES: the session just made, whatever the clock says, and of the others those used last."""
+    for sid in sorted((k for k in c["sessions"] if k != new), key=lambda k: last_use(c, k))[:1 - MAX_DEVICES]:
+        del c["sessions"][sid]
+        c["devices"].pop(sid, None)
+
+
+def renew_session(sid, ip):
+    """Only under the lock of panel.json. It looks again: another request may have renewed or ended the session."""
+    c, now = read_json(PANEL_CFG, {}), time.time()
+    record = c.get("devices", {}).get(sid)
+    if not record or c.get("sessions", {}).get(sid, 0) <= now or now - record["used"] <= USED_EVERY:
+        return
+    record.update(used=now, ip=as_address(ip))
+    c["sessions"][sid] = min(now + SESSION_DAYS * 86400, record["at"] + SESSION_MAX_DAYS * 86400)
+    tidy_sessions(c, now)
+    save_panel(c)
 
 
 def b64u(b):
@@ -5173,7 +5244,7 @@ def passkey_start(host):
         c = read_json(PANEL_CFG, {})
         if not c.get("user"):
             c["user"] = b64u(secrets.token_bytes(16))
-            write_json(PANEL_CFG, c)
+            save_panel(c)
     return {"challenge": CHALLENGES.new("webauthn.create"), "rp": key_name(host), "user": c["user"], "name": getpass.getuser(),
             "have": [k["id"] for k in c.get("keys", []) if k.get("rp") == key_name(host)]}
 
@@ -5191,7 +5262,7 @@ def passkey_add(host, d, proof):
         keys = [k for k in c.get("keys", []) if k["id"] != kid][-19:]
         keys.append({"id": kid, "name": " ".join(str(d.get("name") or "").split())[:40] or "?", "pub": b64u(pub), "rp": key_name(host), "at": int(time.time())})
         c["keys"] = keys
-        write_json(PANEL_CFG, c)
+        save_panel(c)
 
 
 def passkey_ok(host, d):
@@ -5236,7 +5307,7 @@ def totp_on(secret, code, proof):
         c = read_json(PANEL_CFG, {})
         must_hold(c, proof)
         c["totp"] = {"secret": secret, "last": step, "codes": [token_id(x) for x in codes]}
-        write_json(PANEL_CFG, c)
+        save_panel(c)
     return codes
 
 
@@ -5254,7 +5325,7 @@ def second_ok(code):
             t["codes"].remove(spare)
         else:
             return False
-        write_json(PANEL_CFG, c)
+        save_panel(c)
         return True
 
 
@@ -5294,18 +5365,29 @@ class PanelState:
         self.also = ""
         self.panes = {}
 
-    def new_session(self, proof):
-        """A token for a new session, or "" when what was checked is no longer in the file."""
+    def new_session(self, device, proof):
+        """A token for a new session, or "" when what was checked is no longer in the file. `device` is the record
+        without its times."""
         token, now = secrets.token_urlsafe(32), time.time()
+        sid = token_id(token)
         with locked("panel"):
             c = read_json(PANEL_CFG, {})
             if not still_holds(c, proof):
                 return ""
-            live = {k: v for k, v in c.get("sessions", {}).items() if v > now}
-            live[token_id(token)] = now + SESSION_DAYS * 86400
-            c["sessions"] = live
-            write_json(PANEL_CFG, c)
+            c.setdefault("sessions", {})[sid] = now + SESSION_DAYS * 86400
+            c.setdefault("devices", {})[sid] = dict(device, at=now, used=now)
+            tidy_sessions(c, now)
+            cap_sessions(c, sid)
+            save_panel(c)
         return token
+
+    def touch(self, sid, ip):
+        """Renew a session that is in use. It never fails a request and never makes one wait: while the lock is
+        taken, a later request tries again."""
+        with contextlib.suppress(OSError):
+            with locked("panel", wait=False) as got:
+                if got:
+                    renew_session(sid, ip)
 
     def follow_password(self):
         """Waits and counts end with the password they were counted against, which another process may have changed."""
@@ -5341,13 +5423,14 @@ class PanelState:
             c = read_json(PANEL_CFG, {})
             seen = dict(c.get("seen", {}), **{ip: int(time.time())})
             c["seen"] = dict(sorted(seen.items(), key=lambda x: -x[1])[:30])
-            write_json(PANEL_CFG, c)
+            save_panel(c)
 
     def end_session(self, token):
         with locked("panel"):
             c = read_json(PANEL_CFG, {})
             c.get("sessions", {}).pop(token_id(token), None)
-            write_json(PANEL_CFG, c)
+            c.get("devices", {}).pop(token_id(token), None)
+            save_panel(c)
 
     def cached(self, key, ttl, fn, fresh=False):
         hit = self.cache.get(key)
@@ -5742,7 +5825,7 @@ def api_do(d, host="", mark=None):
         with locked("panel"):
             c = read_json(PANEL_CFG, {})
             c["keys"] = [k for k in c.get("keys", []) if k["id"] != g("id")]
-            write_json(PANEL_CFG, c)
+            save_panel(c)
         return {}
     elif op == "totp.on":
         codes = totp_on(g("secret"), g("code"), mark)
@@ -5752,7 +5835,7 @@ def api_do(d, host="", mark=None):
         with locked("panel"):
             c = read_json(PANEL_CFG, {})
             c.pop("totp", None)
-            write_json(PANEL_CFG, c)
+            save_panel(c)
         door_changed()
         return {}
     elif op == "claude.update":
@@ -5921,7 +6004,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def authed(self):
         t = self.token()
-        return bool(t) and session_live(token_id(t))
+        if not t:
+            return False
+        sid, c, now = token_id(t), read_json(PANEL_CFG, {}), time.time()
+        if c.get("sessions", {}).get(sid, 0) <= now:
+            return False
+        record = c.get("devices", {}).get(sid)  # none for a session made by version 2.0, which is never renewed
+        if record and now - record["used"] > USED_EVERY:
+            P.touch(sid, self.visitor())
+        return True
 
     def signed_in(self):
         """`authed`, answering 401 when not. Asked again once a body is in: only a session that is still there acts."""
@@ -6153,10 +6244,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if wait > 0:
                 m = int(wait // 60) + 1
                 return self.reply(429, {"error": said(T("Too many attempts. Wait %d min." % m, "محاولات كثيرة. استنى %d دقيقة." % m))})
-            proof = door_mark()  # read before the check: see still_holds
+            proof, how = door_mark(), "pw"  # read before the check: see still_holds
             try:
                 if isinstance(d.get("key"), dict):
-                    proof["key"] = passkey_ok(self.host(), d["key"])
+                    proof["key"], how = passkey_ok(self.host(), d["key"]), "key"
                 else:
                     pw = str(d.get("password") or "")[:1000]
                     proof["salt"] = check_password(pw) if pw else ""
@@ -6169,16 +6260,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             e = Err("That code is not right", "الكود مش مزبوط")
                             e.data = {"need": "code"}
                             raise e
+                        how = "code"
             except Err as e:
                 P.wrong(ip)
                 time.sleep(0.4)
                 return self.reply(403, dict(getattr(e, "data", {}), error=said(e)))
-        token = P.new_session(proof)
+        token = P.new_session(self.device(d, how, ip), proof)
         if not token:
             return self.reply(403, {"error": said(NOT_YOU)})
         with P.lock:
             P.right(ip)
-        self.reply(200, {}, extra=[self.cookie(token, SESSION_DAYS * 86400)])
+        self.reply(200, {}, extra=[self.cookie(token, SESSION_MAX_DAYS * 86400)])  # the server decides when it ends
+
+    def device(self, d, how, ip):
+        """The record of a device that signs in. The header of the browser is not kept, only the name made from it."""
+        return {"name": device_name(self.headers.get("User-Agent") or ""), "app": d.get("app") is True, "how": how, "ip": as_address(ip)}
 
     def upload(self, q, n):
         """Save a file into a folder or attach it to a chat, or read a skill archive."""
@@ -6406,7 +6502,7 @@ def cmd_setup():
     with locked("panel"):
         c = read_json(PANEL_CFG, {})
         c["port"] = PORT
-        write_json(PANEL_CFG, c)
+        save_panel(c)
     restart_panel()
     print("\nThe panel is running.")
     url = read_json(PANEL_CFG, {}).get("url")

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { acctName, act, ar, clock, closeSheet, count, keep, L, openSheet, post, refresh, session, setLang, setTheme, store, titleOf, toast, useLoad, useStats, useStore } from "../lib.js";
+import { acctName, act, ar, clock, closeSheet, count, homeApp, keep, L, openSheet, post, refresh, session, setLang, setTheme, store, titleOf, toast, useLoad, useStats, useStore } from "../lib.js";
 import { Bar, Btn, Empty, Field, Icon, IconBtn, menu, Pick, Problem, Wait } from "../parts.jsx";
 import { Gauge } from "../chart.jsx";
 import { answered, mayOffer, noted, outcome, settles } from "../offer.js";
@@ -71,7 +71,7 @@ function Offer() {
 export async function usePasskey() {
   const o = await post("/api/passkey", {}); if (!o.ids.length) throw new Error(L("No device is set up for this yet", "لسا ما في جهاز مضاف"));
   const c = await navigator.credentials.get({ publicKey: { challenge: un64(o.challenge), rpId: o.rp, allowCredentials: o.ids.map((id) => ({ type: "public-key", id: un64(id) })), userVerification: "required", timeout: 90000 } }), r = c.response;
-  await post("/api/login", { key: { id: c.id, client: b64(r.clientDataJSON), auth: b64(r.authenticatorData), sig: b64(r.signature) } });
+  await post("/api/login", { key: { id: c.id, client: b64(r.clientDataJSON), auth: b64(r.authenticatorData), sig: b64(r.signature) }, app: homeApp() });
   answered(keep); // this device has its key already
 }
 function Totp({ done }) { const { data } = useLoad("/api/totp"), [c, setC] = useState(""), [codes, setCodes] = useState(null); if (codes) return <><p class="say">{L("Keep these somewhere safe. Each one gets you in once if you lose your phone.", "احفظهم بمكان آمن. كل واحد بيدخّلك مرة إذا ضاع هاتفك.")}</p><pre class="codes" dir="ltr">{codes.join("\n")}</pre><footer><Btn kind="main" onClick={() => { closeSheet(); done(); }}>{L("I saved them", "حفظتهم")}</Btn></footer></>; if (!data) return <Wait />; return <form onSubmit={async (e) => { e.preventDefault(); const r = await act("totp.on", { secret: data.secret, code: c }); if (r) setCodes(r.codes); }}><p class="say">{L("Open this in your authenticator or password app, then type the six digits it shows.", "افتح هالرابط بتطبيق الأكواد أو كلمات السر، وبعدين اكتب الست أرقام.")}</p><div class="btns"><a class="btn" href={data.uri}><Icon n="arrow-square-out" size={18} /><span>{L("Add to my app", "ضيفه لتطبيقي")}</span></a></div><p class="say small">{L("Or type this key: ", "أو اكتب هالمفتاح: ")}<code dir="ltr">{data.secret.replace(/(.{4})/g, "$1 ")}</code></p><Field label={L("Six digits", "الست أرقام")}><input dir="ltr" inputmode="numeric" autocomplete="one-time-code" maxLength="6" value={c} onInput={(e) => setC(e.currentTarget.value.replace(/\D/g, ""))} /></Field><footer><Btn type="submit" kind="main" disabled={c.length !== 6}>{L("Turn on", "شغّله")}</Btn></footer></form>; }
