@@ -28,6 +28,7 @@ import base64
 import concurrent.futures
 import contextlib
 import datetime
+import errno
 import fcntl
 import fnmatch
 import getpass
@@ -3632,6 +3633,10 @@ def run_mcp():
 # ------------------------------------------------------------------- files
 
 MAX_TEXT = 3 * 2 ** 20
+MAX_ZIP = 2 ** 30  # what one "Download as zip" may hold, before it is compressed
+ZIP_MARGIN = 2 ** 29  # room that a zip leaves free in the temp folder
+ZIP_PREFIX = "ws-zip-"
+NO_ROOM = (errno.ENOSPC, errno.EDQUOT)
 TRASH = WS_HOME / "trash"
 SKIP_DIRS = {"node_modules", ".git", ".ws-uploads", "vendor", ".next", ".nuxt", "dist", "build", "__pycache__", ".venv", "venv", ".cache", "target"}
 
@@ -3751,6 +3756,67 @@ def fs_read(path, v=""):
         return dict(res, bin=True)
 
 
+def keep_owner(path, st):
+    """Give `path` the owner and group of `st`. False when the panel may not."""
+    now = os.stat(path)
+    if (now.st_uid, now.st_gid) == (st.st_uid, st.st_gid):
+        return True
+    try:
+        os.chown(path, st.st_uid, st.st_gid)
+    except OSError:
+        return False
+    return True
+
+
+def write_new(p, raw, st):
+    """A new file next to the old one, then in its place. Nothing of it stays behind when that fails."""
+    tmp = p.with_name(".%s.%s.tmp" % (p.name[:80], secrets.token_hex(3)))
+    try:
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if st else 0o644)
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+        if st:
+            if not keep_owner(str(tmp), st):
+                raise PermissionError
+            os.chmod(str(tmp), st.st_mode & 0o7777)  # after the owner: a change of owner clears set-id bits
+        os.replace(str(tmp), str(p))
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(str(tmp))
+
+
+def reserve(fd, size):
+    """Take the room for a longer text before a byte of the old one changes."""
+    if hasattr(os, "posix_fallocate"):
+        try:
+            os.posix_fallocate(fd, 0, size)
+        except OSError as e:
+            if e.errno in NO_ROOM:  # anything else: this filesystem cannot reserve
+                raise
+
+
+def write_over(p, raw, st):
+    """Write into the file itself, which stays whose it was."""
+    try:
+        f = open(str(p), "r+b", buffering=0)
+    except PermissionError:
+        if st.st_uid == os.geteuid():
+            raise
+        raise Err("This file belongs to another user, so it cannot be saved from here", "هالملف لمستخدم ثاني، عشان هيك ما بنقدر نحفظه من هون")
+    with f:
+        done = 0
+        try:
+            if len(raw) > st.st_size:
+                reserve(f.fileno(), len(raw))
+            while done < len(raw):
+                done += f.write(raw[done:])
+            f.truncate()
+        except OSError:
+            if not done:  # nothing of the old text is gone yet: give it its length back
+                f.truncate(st.st_size)
+            raise
+
+
 def fs_write(path, text, v):
     """Save a text file. `v` is the version the editor read; "" saves over whatever is there."""
     p = Path(os.path.realpath(str(fs_path(path))))
@@ -3768,20 +3834,12 @@ def fs_write(path, text, v):
                 head = f.read(65536)
             if head.count(b"\r\n") > head.count(b"\n") / 2:  # keep the file's own line ends
                 raw = raw.replace(b"\n", b"\r\n")
-        tmp = p.with_name(".%s.%s.tmp" % (p.name[:80], secrets.token_hex(3)))
         try:
-            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, st.st_mode & 0o777 if st else 0o644)
-            with os.fdopen(fd, "wb") as f:
-                f.write(raw)
-            if st:
-                os.chmod(str(tmp), st.st_mode & 0o7777)
-            os.replace(str(tmp), str(p))
-        except PermissionError:  # the folder is read-only but the file is not
-            with contextlib.suppress(OSError):
-                os.unlink(str(tmp))
-            with open(str(p), "r+b") as f:
-                f.write(raw)
-                f.truncate()
+            write_new(p, raw, st)
+        except PermissionError:  # the folder is read-only, or a new file cannot have the old one's owner: write in place
+            if not st:
+                raise
+            write_over(p, raw, st)
         return {"v": fs_ver(os.stat(str(p)))}
     except OSError as e:
         fs_fail(e)
@@ -3934,15 +3992,82 @@ def fs_grep(path, q):
     return {"hits": hits[:200]}
 
 
-def fs_zip(p, out):
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as z:
-        for d, dirs, files in os.walk(str(p)):
-            dirs[:] = [x for x in dirs if x not in ("node_modules", ".git")]
-            for f in files:
-                full = os.path.join(d, f)
-                if os.path.isfile(full) and not os.path.islink(full):
-                    with contextlib.suppress(OSError, ValueError):
-                        z.write(full, os.path.join(p.name, os.path.relpath(full, str(p))))
+def zip_plan(p):
+    """The files that go into a zip of this folder, as (path, name inside), and their size together."""
+    temp, files, total = os.path.realpath(tempfile.gettempdir()), [], 0
+    for d, dirs, names in os.walk(str(p)):
+        dirs[:] = [x for x in dirs if x not in ("node_modules", ".git")]
+        if os.path.realpath(d) == temp:  # an archive that is being made must not go into one
+            names = [x for x in names if not x.startswith(ZIP_PREFIX)]
+        for f in names:
+            full = os.path.join(d, f)
+            with contextlib.suppress(OSError):
+                st = os.lstat(full)
+                if stat.S_ISREG(st.st_mode):
+                    files.append((full, os.path.join(p.name, os.path.relpath(full, str(p))), st.st_size))
+                    total += st.st_size
+    return files, total
+
+
+def zip_fits(total):
+    """Refuse before anything is written: the temp folder shares its room with what is live on this server."""
+    mb = (total + (1 << 20) - 1) >> 20
+    if total > MAX_ZIP:
+        raise Err("This folder is %d MB, and a zip download stops at %d MB. Download the folders inside it one by one." % (mb, MAX_ZIP >> 20),
+                  "حجم هالمجلد %d ميجا، والتنزيل المضغوط آخره %d ميجا. نزّل المجلدات اللي جواه واحد واحد." % (mb, MAX_ZIP >> 20))
+    disk = shutil.disk_usage(tempfile.gettempdir())
+    room = max(0, disk.free - min(ZIP_MARGIN, disk.total // 4))  # a small temp folder keeps a quarter free
+    if total > room:
+        raise Err("This folder is %d MB, and the temp folder has room for only %d MB." % (mb, room >> 20),
+                  "حجم هالمجلد %d ميجا، ومجلد الملفات المؤقتة ما بوسع غير %d ميجا." % (mb, room >> 20))
+
+
+def zip_add(z, full, name, size):
+    """One file, no further than the size it had when the sizes were added up."""
+    info = zipfile.ZipInfo.from_file(full, name)
+    info.compress_type, info._compresslevel = z.compression, z.compresslevel  # as z.write sets them
+    with open(full, "rb") as src, z.open(info, "w") as dst:
+        while size > 0:
+            chunk = src.read(min(size, 1 << 18))
+            if not chunk:
+                break
+            dst.write(chunk)
+            size -= len(chunk)
+
+
+def fs_zip(files, out):
+    failed = False  # a flag, not the error: a kept error would keep the half-written archive open
+    try:
+        # our own file object: it is closed even when the zip cannot be
+        with open(out, "wb") as f, zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as z:
+            for item in files:
+                try:
+                    zip_add(z, *item)
+                except ValueError:  # a date that a zip cannot hold
+                    pass
+                except OSError as e:  # a file that cannot be read is left out
+                    if e.errno in NO_ROOM:
+                        failed = True
+                        break
+    except (OSError, ValueError):  # closing a zip that could not be written raises either
+        failed = True
+    if failed:
+        raise Err("Could not write the zip file. The temp folder may be full.", "ما قدرت أكتب الملف المضغوط. يمكن مجلد الملفات المؤقتة مليان.")
+
+
+def fs_pack(p):
+    """A zip of the folder in the temp folder. One at a time, so that each sees the room the last one left."""
+    with locked("zip"):
+        files, total = zip_plan(p)
+        zip_fits(total)
+        fd, tmp = tempfile.mkstemp(prefix=ZIP_PREFIX, suffix=".zip")
+        os.close(fd)
+        try:
+            fs_zip(files, tmp)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+    return tmp
 
 
 # ------------------------------------------------------------------ memory
@@ -5827,10 +5952,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         p = fs_path(q.get("path"))
         if not p.is_dir():
             raise Err("That is not a folder", "هاد مش مجلد")
-        fd, tmp = tempfile.mkstemp(prefix="ws-", suffix=".zip")
-        os.close(fd)
+        if q.get("check"):  # the page asks first, so that it can show a refusal itself
+            zip_fits(zip_plan(p)[1])
+            return self.reply(200, {})
+        tmp = fs_pack(p)
         try:
-            fs_zip(p, tmp)
             self.send_file(Path(tmp), "application/zip", [("Content-Disposition", "attachment; filename*=UTF-8''%s.zip" % urllib.parse.quote(p.name or "files"))], "default-src 'none'")
         finally:
             os.unlink(tmp)

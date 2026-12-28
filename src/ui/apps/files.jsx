@@ -8,6 +8,12 @@ export function FileIcon({ n, d, size = 22 }) { const k = d ? ["", "folder", 80]
 const TEXT = /\.(jsx?|tsx?|mjs|cjs|vue|svelte|css|scss|less|html?|md|mdx|txt|log|json|ya?ml|toml|ini|conf|py|php|rb|go|rs|java|sh|sql|c|h|cpp|cs|kt|swift|xml|csv|env.*|lock|gitignore|editorconfig|dart|lua)$|^(dockerfile|makefile|license|\.env.*|\.gitignore)/i, IMG = /\.(png|jpe?g|gif|webp|svg|ico|avif)$/i, SHOW = /\.(pdf|mp4|webm|mov|mp3|wav|m4a)$/i;
 const raw = (path, dl) => (window.WS_DEMO ? window.WS_DEMO.pic : "/api/fs/raw?" + new URLSearchParams({ path, ...(dl ? { dl: 1 } : {}) }));
 
+// asked first: a refusal is shown here, and a plain link would open it as a page of its own
+async function zip(path, name) {
+  try { await get("/api/fs/zip", { path, check: 1 }); } catch (e) { return toast(e.message, true); }
+  if (!window.WS_DEMO) Object.assign(document.createElement("a"), { href: "/api/fs/zip?" + new URLSearchParams({ path }), download: name + ".zip" }).click();
+}
+
 export function Files({ p }) {
   const [path, setPath] = useState(() => keep.get("files." + p.name, "") || p.path), [d, setD] = useState(null), [sel, setSel] = useState(null), [up, setUp] = useState([]), pick = useRef(), [over, setOver] = useState(false);
   const load = (at = path) => get("/api/fs/list", { path: at }).then(setD, (e) => { toast(e.message, true); if (at !== p.path) setPath(p.path); });
@@ -25,7 +31,7 @@ export function Files({ p }) {
     menu(f.n, [
       !f.d && { t: L("Open in the editor", "افتحه بالمحرر"), icon: "brackets-curly", go: () => openApp("code", { file: full }) },
       { t: L("Ask Claude about it", "اسأل Claude عنه"), icon: "chat-circle-dots", go: () => askClaude(L("Look at ", "شوف ") + (full.startsWith(p.path + "/") ? full.slice(p.path.length + 1) : full) + ": ") },
-      { t: f.d ? L("Download as zip", "نزّله مضغوط") : L("Download", "نزّله"), icon: "download-simple", href: f.d ? "/api/fs/zip?" + new URLSearchParams({ path: full }) : raw(full, 1) },
+      { t: f.d ? L("Download as zip", "نزّله مضغوط") : L("Download", "نزّله"), icon: "download-simple", ...(f.d ? { go: () => zip(full, f.n) } : { href: raw(full, 1) }) },
       { t: L("Rename", "غيّر اسمه"), icon: "pencil-simple", go: () => ask(L("Rename", "غيّر الاسم"), f.n, L("Rename", "غيّره"), (v) => done("fs.move", { path: full, to: path + "/" + v })) },
       { t: L("Move or copy", "انقله أو انسخه"), icon: "folder-open", go: () => setSel({ full, n: f.n }) },
       { t: L("Copy its path", "انسخ المسار"), icon: "copy", go: () => copy(full) },
