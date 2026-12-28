@@ -13,6 +13,7 @@ def tar():
                  ("run.sh", "#!/bin/bash\necho '√ Connected to GitHub'\necho \"$(date) Listening for Jobs\"\nsleep 100000\n")):
         i = tarfile.TarInfo(n); i.mode = 0o755; i.size = len(s.encode()); t.addfile(i, io.BytesIO(s.encode()))
     t.close(); open(tar_path, "wb").write(b.getvalue()); return hashlib.sha256(b.getvalue()).hexdigest()
+if j.startswith("api repos/") and ("/issues?" in j or "/milestones?" in j): out([])  # the Tasks screen: none
 if j.startswith("auth status"):
     if os.path.exists("/tmp/gh-out") and not os.path.exists("/tmp/gh-approve"): print("You are not logged into any GitHub hosts. To log in, run: gh auth login"); sys.exit(1)
     print("github.com\n  ✓ Logged in to github.com account dev-user (keyring)"); sys.exit(0)

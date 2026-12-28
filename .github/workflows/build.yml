@@ -1,10 +1,11 @@
 # Builds the one file that goes on the server and checks what can be checked without a server.
-# The tests in test/ are NOT run here: they need a whole machine set up for them (see test/README.md).
+# The tests in test/ run in the job "tests", on a hosted runner that is thrown away (see test/README.md).
 name: build
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]  # a release
   pull_request:
   workflow_dispatch:
 
@@ -13,17 +14,165 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}  # a release is not stopped half way
 
 jobs:
+  # The tests rebuild users, web server settings and a database: only ever on a hosted machine.
+  tests:
+    name: Tests
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # A plain container without systemd, as test/ expects: the rig starts nginx, PostgreSQL and sshd by hand.
+    # Privileged for Chrome's sandbox; the machine under it is thrown away with it.
+    container:
+      image: ubuntu:24.04
+      options: --privileged --init --sysctl net.ipv6.conf.all.disable_ipv6=0
+    defaults:
+      run:
+        shell: env HOME=/root LANG=C.UTF-8 WS_THROWAWAY=yes bash -eo pipefail {0}
+    steps:
+      - name: Refuse any machine that GitHub does not host
+        if: runner.environment != 'github-hosted'
+        shell: bash
+        run: exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ws
+          path: dist
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Set up the test machine
+        id: rig
+        run: bash .github/test-machine.sh
+
+      - name: Engine (test/all.sh)
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh all bash test/all.sh || { tail -n 40 /tmp/reg-*.log; exit 1; }
+          grep -qE '^n3 +pass: [1-9]' /tmp/ci/all.log
+
+      - name: Install next to a live site (live1)
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh live1 bash -c 'bash test/rig/live.sh && python3 test/live1.py'
+          grep -qE '^site errors: set\(\)$' /tmp/ci/live1.log
+          grep -qE '\| gone: \[\] \| changed: \[\]$' /tmp/ci/live1.log
+          grep -qE '^nginx master ([0-9]+) -> \1 \| postgres ([0-9]+) -> \2$' /tmp/ci/live1.log
+          grep -qE '^live site: [0-9]+ good, 0 failed \| database: [0-9]+ good, 0 failed$' /tmp/ci/live1.log
+          # live1 itself does not ask whether the address came up
+          curl -sS --noproxy '*' --cacert /etc/ssl/live/ca.pem https://panel.livesite.test/api/hello | grep passkey
+
+      # door1 signs in to the panel and the address that live1 has just set up, so it comes after it.
+      - name: Sign-in (door1)
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          # the warning that door1 looks for comes with the next look at the server: cron's here, a minute in the panel
+          bash test/rig/fresh.sh ws watch
+          bash .github/run-test.sh door1 python3 test/door1.py
+          grep -qE '^ok [0-9]+ bad 0$' /tmp/ci/door1.log
+
+      - name: The panel's address (web1)
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh web1 python3 test/web1.py
+          grep -qE '^([0-9]+) of \1$' /tmp/ci/web1.log
+
+      - name: Screens
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh screens1 bash -c 'python3 test/rig/signin.py && python3 test/screens1.py'
+          grep -qE '^ok [0-9]+ bad 0$' /tmp/ci/screens1.log
+
+      - name: Shared browser
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh browser1 python3 test/browser1.py
+          grep -qE '^ok [0-9]+ bad 0$' /tmp/ci/browser1.log
+
+      - name: Shared browser for Claude (mcp1)
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh mcp1 python3 test/mcp1.py
+          grep -qE '^exit 0$' /tmp/ci/mcp1.log
+
+      - name: First run from the packed file (first)
+        if: ${{ !cancelled() && steps.rig.outcome == 'success' }}
+        run: |
+          bash .github/run-test.sh first python3 test/first.py /usr/bin/python3 /usr/bin/tmux
+          grep -qE '^ok [0-9]+ bad 0$' /tmp/ci/first.log
+
+      # Screenshots and logs of made-up data, to see why a test failed.
+      - name: Keep what the tests saw
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-output
+          path: |
+            /tmp/ci
+            /tmp/reg-*.log
+            /tmp/**/*.png
+          retention-days: 5
+
+  # Only for a pushed tag, and the one job that may write to the repository.
+  release:
+    name: Publish the release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [build, python, tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The tag is on main and matches the version
+        run: |
+          version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' src/ws.py)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::src/ws.py says $version, the tag says $GITHUB_REF_NAME"; exit 1; }
+          [ "$(node -p 'require("./package.json").version')" = "$version" ] || { echo "::error::package.json does not say $version"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::the tagged commit is not on main"; exit 1; }
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ws
+          path: dist
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+          MACHINE: ${{ needs.build.outputs.machine }}
+        run: |
+          # against what the build job said, not against the file beside it: other jobs ran in between
+          echo "$SHA256  dist/ws.py" | sha256sum -c
+          (cd dist && sha256sum ws.py > ws.py.sha256)
+          gh release create "$GITHUB_REF_NAME" dist/ws.py dist/ws.py.sha256 --verify-tag \
+            --title "Workspace ${GITHUB_REF_NAME#v}" --generate-notes \
+            --notes "Built from the tag \`$GITHUB_REF_NAME\` by [this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) on $MACHINE. sha256: \`$(cut -d' ' -f1 dist/ws.py.sha256)\`"
+
   build:
     name: Build dist/ws.py
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      machine: ${{ steps.machine.outputs.machine }}
+      sha256: ${{ steps.sum.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -31,9 +180,15 @@ jobs:
       # The Python that runs pack.py decides the gzip bytes inside dist/ws.py: 3.11 and 3.12 let zlib
       # write the gzip header, which puts the build machine's system in it. Keep one version here so
       # that two builds of the same source can be compared by checksum.
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
+
+      # The compressed bytes come from this zlib: the release notes name it.
+      - name: Say what packs the file
+        id: machine
+        run: |
+          python3 -c 'import os, platform, zlib; print("machine=%s %s, Python %s, zlib %s" % (os.environ.get("ImageOS"), os.environ.get("ImageVersion"), platform.python_version(), zlib.ZLIB_RUNTIME_VERSION))' >> "$GITHUB_OUTPUT"
 
       - run: npm ci
 
@@ -41,11 +196,6 @@ jobs:
 
       - name: The generated icon list matches the screens
         run: git diff --exit-code -- src/ui/icons.gen.js
-
-      - name: Lint
-        run: |
-          python3 -m pip install --quiet pyflakes
-          python3 -m pyflakes src/ws.py pack.py src/demo/page.py checks
 
       - name: The packed file starts and lists its commands
         run: python3 dist/ws.py help
@@ -63,9 +213,12 @@ jobs:
           node checks/page.mjs
 
       - name: Checksum
-        run: cd dist && sha256sum ws.py | tee ws.py.sha256
+        id: sum
+        run: |
+          cd dist && sha256sum ws.py | tee ws.py.sha256
+          echo "sha256=$(cut -d' ' -f1 ws.py.sha256)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ws
           path: |
@@ -73,20 +226,26 @@ jobs:
             dist/ws.py.sha256
           if-no-files-found: error
 
+      # After the upload: what is installed here cannot reach the file that is released.
+      - name: Lint
+        run: |
+          python3 -m pip install --quiet pyflakes
+          python3 -m pyflakes src/ws.py pack.py compare.py src/demo/page.py checks
+
   # The owner builds on Windows too. Only that it builds there, with Linux line endings.
   windows:
     name: Build on Windows
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
@@ -108,7 +267,7 @@ jobs:
       matrix:
         python: ["3.8", "3.13"]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python -m py_compile src/ws.py
       - run: python src/ws.py help
       # A stand-in crontab in a temp folder: no cron table is touched.
