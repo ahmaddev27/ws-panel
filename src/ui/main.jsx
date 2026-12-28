@@ -15,7 +15,7 @@ function Login() {
   const face = how.passkey && window.PublicKeyCredential && window.isSecureContext;
   async function enter(e) {
     e.preventDefault(); setBusy(true); setErr("");
-    try { await post("/api/login", { password: pw, code }); await refresh(); offerPasskey(); } catch (x) { if (x.data?.need === "code") setAsk(true); if (!(x.data?.need && !ask)) setErr(x.message); }
+    try { await post("/api/login", { password: pw, code }); await refresh(); if (store.s.auth) offerPasskey(); } catch (x) { if (x.data?.need === "code") setAsk(true); if (!(x.data?.need && !ask)) setErr(x.message); }
     setBusy(false);
   }
   async function touchIt() { setErr(""); setBusy(true); try { await usePasskey(); await refresh(); } catch (x) { if (x.name !== "NotAllowedError") setErr(x.message); } setBusy(false); }

@@ -1,6 +1,6 @@
 // What the page decides about Face ID and sign-out, with stand-ins for the browser: node checks/page.mjs
 import assert from "node:assert/strict";
-import { answered, mayOffer, outcome, settles } from "../src/ui/offer.js";
+import { answered, mayOffer, noted, outcome, settles } from "../src/ui/offer.js";
 import { sessions } from "../src/ui/session.js";
 
 const kept = () => { const m = {}; return { get: (k, d) => m[k] ?? d, set: (k, v) => { m[k] = v; } }; };
@@ -17,10 +17,18 @@ const kept = () => { const m = {}; return { get: (k, d) => m[k] ?? d, set: (k, v
   assert.deepEqual(["added", "there", "cancelled", "failed"].filter(settles), ["added", "there"]);
   console.log("ok  the question about Face ID stays until it is answered");
 }
+{
+  for (const [did, asks] of [["added", false], ["there", false], ["cancelled", true], ["failed", true]]) {
+    const keep = kept();
+    assert.equal(noted(keep, did), did);
+    assert.equal(mayOffer(keep, true), asks, did);
+  }
+  console.log("ok  a key that was added anywhere answers the question");
+}
 
 /** A page in the given state, with a sheet open, that has seen a refresh or not. */
 function page(auth, seen) {
-  const keep = kept(), store = { s: { auth, sheet: { title: "x" }, data: {}, h: "1" }, set(patch) { store.s = { ...store.s, ...patch }; } };
+  const keep = kept(), store = { s: { auth, sheet: { title: "x" }, data: {}, h: "1", sys: {} }, set(patch) { store.s = { ...store.s, ...patch }; } };
   const session = sessions(keep, store);
   if (seen) session.seen();
   return { keep, store, session };
@@ -32,6 +40,7 @@ const offline = () => Promise.reject(Object.assign(new Error("x"), { offline: tr
   const { store, session } = page(true, true);
   session.lost();
   assert.deepEqual([store.s.auth, store.s.sheet, store.s.out], [false, null, true]);
+  assert.deepEqual([store.s.data, store.s.h, store.s.sys], [null, "", null], "nothing of the session stays in memory");
   store.set({ sheet: "looks" });
   session.lost();
   assert.deepEqual([store.s.sheet, store.s.out], ["looks", true], "a 401 on the sign-in form");

@@ -3,9 +3,10 @@ const MARK = "in"; // kept while signed in, so that the form can tell a lost ses
 
 export function sessions(keep, store) {
   let leaving = false, ended = 0;
-  function showForm(told, more) {
+  // every way to the sign-in form drops what the session had loaded
+  function showForm(told) {
     ended++; keep.set(MARK, "");
-    store.set({ auth: false, out: told, sheet: null, pop: null, ...more });
+    store.set({ auth: false, out: told, sheet: null, pop: null, data: null, h: "", sys: null });
   }
   return {
     seen() { keep.set(MARK, "1"); },
@@ -17,7 +18,7 @@ export function sessions(keep, store) {
     async leave(ask, goneToo) {
       leaving = true;
       try { await ask(); } catch (e) { if (!(goneToo && e.status === 401)) throw e; } finally { leaving = false; }
-      showForm(false, { data: null, h: "" });
+      showForm(false);
     },
   };
 }
