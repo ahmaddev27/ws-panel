@@ -387,7 +387,8 @@ Limits, said plainly. When Telegram answers within a second and a half, the sign
 the person who signed in holds a session. When Telegram is slow or down, or when the program `~/.ws/notify` is the only
 channel, that person can still stop the message by stopping the panel. The other alerts can be silenced by someone who
 already holds a session, because that session is a shell; the same is true of the log. There is no switch to turn the
-sign-in alert off.
+sign-in alert off. A sign-in that is refused after the message was sent, because what was checked changed meanwhile, has
+already sent and logged it.
 
 ### The way back in over SSH
 

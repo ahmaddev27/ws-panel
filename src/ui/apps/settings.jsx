@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { acctName, act, ago, ar, clock, closeSheet, confirmBox, count, day, homeApp, keep, L, openSheet, post, refresh, session, setLang, setTheme, store, titleOf, toast, useLoad, useStats, useStore } from "../lib.js";
-import { Bar, Btn, Empty, Field, Icon, IconBtn, menu, Pick, Problem, Wait } from "../parts.jsx";
+import { Bar, Btn, Empty, Field, Icon, IconBtn, menu, openApp, Pick, Problem, Wait } from "../parts.jsx";
 import { Gauge } from "../chart.jsx";
 import { answered, mayOffer, noted, outcome, settles } from "../offer.js";
 import { keyLine, lastUse, thisServer, wayIn } from "../devices.js";
@@ -39,7 +39,7 @@ function Door() {
     {!can && !window.WS_DEMO && <p class="say small">{L("Works once the panel opens from an https address with a name.", "بتشتغل لما اللوحة تنفتح من عنوان https باسم.")}</p>}
     <div class="flatrow"><span><b>{L("Code from an app", "كود من تطبيق")}</b><small>{d.totp ? L("On: asked after the password", "شغّال: بينطلب بعد كلمة السر") : L("A second step after the password", "خطوة ثانية بعد كلمة السر")}</small></span><Btn class="small" onClick={() => (d.totp ? act("totp.off", {}, L("Turned off", "انطفى")).then(load) : openSheet({ title: L("Code from an app", "كود من تطبيق"), body: <Totp done={load} /> }))}>{d.totp ? L("Turn off", "طفّيه") : L("Set up", "جهّزه")}</Btn></div>
     <div class="flatrow"><span><b>{L("Password", "كلمة السر")}</b><small>{L("Changing it signs out every device", "تغييرها بيطلّع كل الأجهزة")}</small></span><Btn class="small" onClick={() => openSheet({ title: L("Change password", "غيّر كلمة السر"), body: <Password /> })}>{L("Change", "غيّرها")}</Btn></div>
-    <div class="flatrow"><span><b>{L("Address", "العنوان")}</b><small dir="ltr">{d.url || location.origin}</small></span><Btn class="small" onClick={() => openSheet({ title: L("Your own address", "عنوان خاص فيك"), body: <Address d={d} /> })}>{L("Change", "غيّره")}</Btn></div></section><Devices list={d.devices} load={load} /></>;
+    <div class="flatrow"><span><b>{L("Address", "العنوان")}</b><small dir="ltr">{d.url || location.origin}</small></span><Btn class="small" onClick={() => openSheet({ title: L("Your own address", "عنوان خاص فيك"), body: <Address d={d} /> })}>{L("Change", "غيّره")}</Btn></div></section><Devices list={d.devices} notify={d.notify} load={load} /></>;
 }
 async function endDevices(params, load) {
   try {
@@ -55,11 +55,12 @@ async function endOthers(load) {
   const ok = await confirmBox({ title: L("Sign out all the others", "طلّع كل الأجهزة الثانية"), text: L("Every device but this one will have to sign in again.", "كل الأجهزة غير هالجهاز لازم تدخل من جديد."), yes: L("Sign them out", "طلّعهم"), danger: true });
   if (ok) await endDevices({ op: "device.end_others" }, load);
 }
-function Devices({ list, load }) {
+function Devices({ list, notify, load }) {
   return <section><h3>{L("Signed-in devices", "الأجهزة الداخلة")}</h3>
     <p class="say small">{L("A device stays signed in while you use it. After 30 days without use, or 90 days in all, it asks you to sign in again.", "الجهاز بيضل داخل طول ما بتستخدمه. بعد 30 يوم بدون استخدام، أو 90 يوم بالمجموع، بيطلب منك تدخل من جديد.")}</p>
     <ul class="rowsl">{list.map((x) => <Device key={x.id} x={x} load={load} />)}</ul>
-    {list.length > 1 && <Btn icon="sign-out" onClick={() => endOthers(load)}>{L("Sign out all the others", "طلّع كل الأجهزة الثانية")}</Btn>}</section>;
+    {list.length > 1 && <Btn icon="sign-out" onClick={() => endOthers(load)}>{L("Sign out all the others", "طلّع كل الأجهزة الثانية")}</Btn>}
+    {!notify && <p class="small"><button type="button" class="linkish" onClick={() => openApp("monitor")}>{L("Connect Telegram in Monitor to hear about every sign-in.", "اربط تيليجرام من المراقبة عشان يوصلك خبر كل دخول.")}</button></p>}</section>;
 }
 function Device({ x, load }) {
   const name = x.old ? L("Signed in before the update", "داخل من قبل التحديث") : x.name ? <bdi dir="ltr">{x.name}</bdi> : L("Unknown device", "جهاز مش معروف");
