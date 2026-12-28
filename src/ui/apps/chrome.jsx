@@ -1,6 +1,6 @@
 // The shared browser: a real Chrome running on the server. This shows its picture and passes on taps and typing.
 import { useEffect, useRef, useState } from "preact/hooks";
-import { act, ar, closeSheet, cx, ltr, L, openSheet, sleep, toast, touch, upload } from "../lib.js";
+import { act, ar, closeSheet, cx, ltr, L, openSheet, shown, sleep, toast, touch, upload } from "../lib.js";
 import { askClaude, Bar, Btn, Empty, Icon, IconBtn, menu, openApp, Switch, useArg, Wait } from "../parts.jsx";
 
 const host = (u) => u.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
@@ -23,7 +23,7 @@ function useRemote(on, view, canvas) {
         try { const img = await createImageBitmap(new Blob([new Uint8Array(e.data, 4)], { type: "image/jpeg" })), c = canvas.current; if (c) { if (c.width !== img.width || c.height !== img.height) { c.width = img.width; c.height = img.height; } c.getContext("2d").drawImage(img, 0, 0); } img.close(); } catch { /* a torn frame: the next one repairs it */ }
         if (s.readyState === 1) s.send(JSON.stringify({ t: "ack", seq }));
       };
-      s.onclose = async () => { if (!live) return; setSt((o) => ({ ...o, state: "lost" })); await sleep(wait); wait = Math.min(wait * 2, 8000); if (live) open(); };
+      s.onclose = async () => { if (!live) return; setSt((o) => ({ ...o, state: "lost" })); await sleep(wait); wait = Math.min(wait * 2, 8000); await shown(); if (live) open(); };
     };
     const fit = () => { const b = view.current?.getBoundingClientRect(); if (!b?.width) return; const k = Math.round(b.width) + "x" + Math.round(b.height); if (k !== size.current) { size.current = k; send({ t: "size", w: Math.round(b.width), h: Math.round(b.height), dpr: Math.min(2, devicePixelRatio || 1), mobile: touch() && b.width < 700 }); } };
     let timer; const ro = new ResizeObserver(() => { clearTimeout(timer); timer = setTimeout(fit, 200); }); ro.observe(view.current); open();
