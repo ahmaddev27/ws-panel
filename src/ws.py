@@ -5075,11 +5075,20 @@ def is_address(text):
 def network(ip):
     """What one visitor is counted by: an IPv4 address, or the first four groups of an IPv6 one, its network."""
     a = ipaddress.ip_address(ip)
+    mapped = getattr(a, "ipv4_mapped", None)  # first: Python versions differ in what else such an address is
+    if mapped:
+        return str(mapped)
     if a.version == 4 or a.is_loopback:
         return ip
-    if a.ipv4_mapped:
-        return str(a.ipv4_mapped)
     return ":".join("%x" % int(group, 16) for group in a.exploded.split(":")[:4])
+
+
+def seen_network(kept):
+    """An entry of `seen` as `network` writes it now: an earlier version kept an IPv6 address compressed or cut short."""
+    for whole in (kept, kept + ":", kept + "::"):
+        with contextlib.suppress(ValueError):
+            return network(whole)
+    return kept
 
 
 def as_address(ip):
@@ -5124,7 +5133,7 @@ def b64u(b):
 
 def un64u(x):
     x = str(x or "")
-    if len(x) > 20000 or len(x) % 4 == 1 or not re.match(r"^[A-Za-z0-9_-]*$", x):
+    if len(x) > 20000 or len(x) % 4 == 1 or not re.fullmatch(r"[A-Za-z0-9_-]*", x):
         raise Err("Bad request")
     return base64.urlsafe_b64decode(x + "=" * (-len(x) % 4))
 
@@ -5468,7 +5477,7 @@ class PanelState:
         now = time.time()
         wait = self.fails.get(ip, [0, 0])[1] - now
         self.recent = [t for t in self.recent if t > now - 3600]
-        if not passkey and len(self.recent) > 100 and ip not in read_json(PANEL_CFG, {}).get("seen", {}):
+        if not passkey and len(self.recent) > 100 and ip not in map(seen_network, read_json(PANEL_CFG, {}).get("seen", {})):
             wait = max(wait, self.recent[-1] + 600 - now)  # many addresses guessing at once: only known ones may go on
         return max(0, wait)
 
@@ -5481,6 +5490,7 @@ class PanelState:
         while len(self.fails) > 5000:
             self.fails.popitem(last=False)
         self.recent.append(time.time())
+        del self.recent[:-101]  # all that is read: whether there are more than 100, and the last one
 
     def right(self, ip):
         self.fails.pop(ip, None)

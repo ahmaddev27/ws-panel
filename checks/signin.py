@@ -791,13 +791,12 @@ def client_of(challenge, kind="webauthn.get"):
     return json.dumps({"type": kind, "origin": "https://127.0.0.1:%d" % port, "challenge": challenge}).encode()
 
 
-def asked(c=None, via=""):
+def asked(via=""):
     """A challenge, asked for as the page does."""
-    one = c or http.client.HTTPConnection("127.0.0.1", port, timeout=60)
-    one.request("POST", "/api/passkey", "{}", {"X-WS": "1", "X-Forwarded-For": via})
-    challenge = json.loads(one.getresponse().read().decode())["challenge"]
-    if not c:
-        one.close()
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+    c.request("POST", "/api/passkey", "{}", {"X-WS": "1", "X-Forwarded-For": via})
+    challenge = json.loads(c.getresponse().read().decode())["challenge"]
+    c.close()
     return challenge
 
 
@@ -834,10 +833,10 @@ ok("guessed at: a password from a new address waits", send({"password": "guarded
 
 guarded("challenge-password")
 early = asked()
-many = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
-for i in range(10000):
-    asked(many, "10.%d.%d.1" % divmod(i % 300, 250))
-many.close()
+for i in range(300):
+    asked("10.%d.%d.1" % divmod(i, 250))
+for _ in range(10000 - 300):  # made as a request makes them, without the time that requests take
+    ws.CHALLENGES.new("webauthn.get")
 ok("challenges: 10 000 more from 300 addresses, and the one given before them still signs in", send(answer(early), "203.0.113.3")[0] == 200)
 
 guarded("unknown-password")
@@ -904,6 +903,33 @@ guarded("network-password")
 for one in ("2001:db8:1::5", "2001:db8:1::6", "2001:0db8:0001:0000:aaaa::1"):
     send({"password": "wrong-password"}, one)
 ok("address: every way of writing an IPv6 network is one visitor", list(ws.P.fails) == ["2001:db8:1:0"] and ws.as_address("2001:db8:1:0") == "2001:db8:1:0")
+ok("address: an IPv4 one written as IPv6 is that IPv4 one", ws.network("::ffff:127.0.0.1") == "127.0.0.1" and ws.network("::ffff:203.0.113.9") == "203.0.113.9")
+
+guarded("known-password")
+for i in range(500):
+    ws.P.wrong("198.51.%d.%d" % divmod(i, 250))
+ok("many wrong attempts: no more times are kept than are read", len(ws.P.recent) == 101 and ws.P.may_try("203.0.113.10") > 0)
+edit(lambda c: c.update(seen={"2001:db8::1": 1, "2001:db8:1:": 1, "192.0.2.7": 1}))  # as an earlier version wrote them
+ok("known addresses: the ones kept by an earlier version stay known",
+   [ws.P.may_try(a) == 0 for a in ("2001:db8:0:0", "2001:db8:1:0", "192.0.2.7", "2001:db8:2:0")] == [True, True, True, False])
+
+guarded("malformed-password")
+broken = answer()
+broken["key"]["sig"] = "AAA\n"
+ok("malformed value: a plain refusal, before the lock and inside it",
+   [send(b, "203.0.113.11")[0] for b in ({"key": {"id": KID, "client": "AAA\n"}}, broken)] == [403, 403] and counted() == 1)
+
+guarded("both-password")
+both = dict(answer(secret=OTHER), password="both-password")
+refused_status = send(both, "203.0.113.12")[0]
+both = dict(answer(), password="wrong-password")
+ok("a key and a password together: the key decides", refused_status == 403 and send(both, "203.0.113.12")[0] == 200
+   and [d["how"] for d in door()["devices"].values()] == ["key"])
+
+guarded("retry-password")
+challenge = asked()
+ok("a challenge that got a wrong signature still takes the right one",
+   [send(answer(challenge, secret=s), "203.0.113.13")[0] for s in (OTHER, SECRET)] == [403, 200])
 
 srv.shutdown()
 with contextlib.suppress(OSError):
