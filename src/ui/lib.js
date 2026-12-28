@@ -1,6 +1,6 @@
 // Talking to the server, the shared state, two languages, and small helpers.
 import { useEffect, useRef, useState } from "preact/hooks";
-import { firstLang } from "./lang.js";
+import { chosenLang, firstLang } from "./lang.js";
 
 // ---- choices kept in this browser
 export const keep = {
@@ -11,9 +11,9 @@ export const keep = {
 const root = document.documentElement;
 function showLang(x) { root.lang = x; root.dir = x === "ar" ? "rtl" : "ltr"; }
 /** A choice of the person, kept in this browser. */
-export function setLang(x) { keep.set("lang", x); showLang(x); }
+export function setLang(x) { keep.set("language", x); showLang(x); }
 // not kept: until somebody chooses, the page goes on following the browser
-showLang(firstLang(keep.get("lang", ""), navigator.languages));
+showLang(firstLang(chosenLang(keep.get("language", ""), keep.get("lang", "")), navigator.languages));
 export const ar = () => root.lang === "ar";
 export const L = (en, a) => (root.lang === "ar" ? a : en);
 // ---- light, dark, or like the device

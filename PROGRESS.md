@@ -11,7 +11,7 @@ Last update: 2026-12-28.
 | M1 · First install on a real server | 19 | 8 | The panel is installed. [#4] is next. [#3], the address, waits for M5 |
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 4 | 1 | Needs M1 |
-| M4 · Hardening | 9 | 2 | Open. Needs no server |
+| M4 · Hardening | 9 | 4 | Open. Needs no server |
 | M5 · Sign-in and remembered devices | 13 | 1 | The owner accepted the spec's answers. [#14] is first |
 
 ## What comes next
@@ -91,8 +91,8 @@ Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 de
 | Task | State | How it was checked |
 |---|---|---|
 | T4.1 Releases are built by the build check | ⬜ [#8] | |
-| T4.2 `npm run build` works on Windows | ⬜ [#9] | The three causes were found on Windows 11 with Node 24 and Python 3.12. The fix is not written yet |
-| T4.3 The page starts in the phone's language | ⬜ [#10] | |
+| T4.2 `npm run build` works on Windows | ✅ 2026-12-28 | [#9]. The build check has a job that builds on a Windows machine and looks for line ends that do not belong. It passes |
+| T4.3 The page starts in the phone's language | ✅ 2026-12-28 | [#10]. `checks/lang.mjs` in the build check: 17 cases of saved choice and browser languages. A browser that opened an earlier version starts by its own language too. Not looked at on a phone |
 | T4.4 The tests run in the build check | ⬜ [#11] | |
 | T4.5 🔒 The panel checks who answers on the shared browser's port | ⬜ [#26] | Read from the code by two readers. Not tried on a running system |
 | T4.6 The owner's Caddyfile is copied, never passed through a text | ✅ [#27] | `checks/caddyfile.py`: a Caddyfile in a temp folder, a `sudo` that warns on every call, a `caddy` that refuses, a write that fails halfway and a reload that fails, on GitHub's machines with Python 3.8 and 3.13, as root and as a normal user. Not tried with a real Caddy |
@@ -164,6 +164,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
   `docs/specs/tasks-github.md`, [#35], T3.4.
 - 2026-12-28: The owner said yes to the design and it is built: the Tasks screen of a project shows its GitHub
   issues under their milestones, and a note can be made into an issue. Checked with a stand-in `gh` only.
+- 2026-12-28: [#9] and [#10]: the build runs on Windows, and the page starts in the language of the phone.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
