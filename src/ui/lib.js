@@ -1,5 +1,6 @@
 // Talking to the server, the shared state, two languages, and small helpers.
 import { useEffect, useRef, useState } from "preact/hooks";
+import { chosenLang, firstLang } from "./lang.js";
 
 // ---- choices kept in this browser
 export const keep = {
@@ -8,8 +9,11 @@ export const keep = {
 };
 // ---- languages: L("Push", "ادفع") picks the one in use
 const root = document.documentElement;
-export function setLang(x) { keep.set("lang", x); root.lang = x; root.dir = x === "ar" ? "rtl" : "ltr"; }
-setLang(keep.get("lang", "") || "en");
+function showLang(x) { root.lang = x; root.dir = x === "ar" ? "rtl" : "ltr"; }
+/** A choice of the person, kept in this browser. */
+export function setLang(x) { keep.set("language", x); showLang(x); }
+// not kept: until somebody chooses, the page goes on following the browser
+showLang(firstLang(chosenLang(keep.get("language", ""), keep.get("lang", "")), navigator.languages));
 export const ar = () => root.lang === "ar";
 export const L = (en, a) => (root.lang === "ar" ? a : en);
 // ---- light, dark, or like the device
@@ -104,6 +108,12 @@ export function useLoad(path, query, deps = []) {
 }
 /** Numbers for the charts, with days as this device counts them. */
 export const useStats = () => useLoad("/api/stats", { tz: -new Date().getTimezoneOffset() });
+/** Resolves when the page is on screen: at once if it already is. */
+export const shown = () => new Promise((done) => {
+  const look = () => { if (document.hidden) return; document.removeEventListener("visibilitychange", look); done(); };
+  document.addEventListener("visibilitychange", look);
+  look();
+});
 /** Run fn over and over while the page is visible. fn returns how long to wait before the next round. */
 export function useLoop(fn, deps) {
   useEffect(() => {

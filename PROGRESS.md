@@ -11,8 +11,8 @@ Last update: 2026-12-28.
 | M1 · First install on a real server | 19 | 8 | The panel is installed. [#4] is next. [#3], the address, waits for M5 |
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
 | M3 · Developing from the panel | 4 | 1 | Needs M1 |
-| M4 · Hardening | 9 | 2 | Open. Needs no server |
-| M5 · Sign-in and remembered devices | 13 | 1 | The owner accepted the spec's answers. [#14] is first |
+| M4 · Hardening | 9 | 4 | Open. Needs no server |
+| M5 · Sign-in and remembered devices | 13 | 4 | S1 to S3 are built. [#17] is next |
 
 ## What comes next
 
@@ -91,8 +91,8 @@ Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 de
 | Task | State | How it was checked |
 |---|---|---|
 | T4.1 Releases are built by the build check | ⬜ [#8] | |
-| T4.2 `npm run build` works on Windows | ⬜ [#9] | The three causes were found on Windows 11 with Node 24 and Python 3.12. The fix is not written yet |
-| T4.3 The page starts in the phone's language | ⬜ [#10] | |
+| T4.2 `npm run build` works on Windows | ✅ 2026-12-28 | [#9]. The build check has a job that builds on a Windows machine and looks for line ends that do not belong. It passes |
+| T4.3 The page starts in the phone's language | ✅ 2026-12-28 | [#10]. `checks/lang.mjs` in the build check: 17 cases of saved choice and browser languages. A browser that opened an earlier version starts by its own language too. Not looked at on a phone |
 | T4.4 The tests run in the build check | ⬜ [#11] | |
 | T4.5 🔒 The panel checks who answers on the shared browser's port | ✅ 2026-12-28 [#26] | `checks/browser_port.py` in the build check, as a user who is not root and as root with a real second user. `test/browser1.py` and `test/mcp1.py` not run. Not tried with a real Chrome |
 | T4.6 The owner's Caddyfile is copied, never passed through a text | ✅ [#27] | `checks/caddyfile.py`: a Caddyfile in a temp folder, a `sudo` that warns on every call, a `caddy` that refuses, a write that fails halfway and a reload that fails, on GitHub's machines with Python 3.8 and 3.13, as root and as a normal user. Not tried with a real Caddy |
@@ -107,9 +107,9 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 | Task | State | How it was checked |
 |---|---|---|
 | 👤 The owner's answers to six questions | ✅ [#13] | The owner accepted all six recommended answers in the conversation on 2026-12-27. Nothing in the spec or in the issues had to change |
-| S1 `ws web reset` and `ws web signout` | ⬜ [#14] | |
-| S2 A signed-out device loses the Browser screen too | ⬜ [#15] | |
-| S3 The warning stays while the password alone opens the panel | ⬜ [#16] | |
+| S1 `ws web reset` and `ws web signout` | ✅ [#14] | `checks/signin.py` in the build check on Python 3.8 and 3.13: a panel on a free local port in a temporary folder, with the command run in another process. Reset and signout change what they should and nothing else, an old cookie is refused at once, a sign-in or a request that was under way does not outlive them, a broken or foreign file is refused. An independent review, whose findings were fixed in the same pull request. Not tried on a phone or on a real server |
+| S2 A signed-out device loses the Browser screen too | ✅ [#15] | `checks/signin.py` in the build check on Python 3.8 and 3.13: a panel on a free local port in a temporary folder, with the command run in another process. A real WebSocket closes on signout, Sign out, a password change and expiry, and a live one stays. An independent review, whose findings were fixed in the same pull request. Not tried on a phone or on a real server |
+| S3 The warning stays while the password alone opens the panel | ✅ [#16] | `checks/signin.py` in the build check on Python 3.8 and 3.13: a panel on a free local port in a temporary folder, with the command run in another process. The warning is on and off in each case of the spec. An independent review, whose findings were fixed in the same pull request. Not tried on a phone or on a real server |
 | S4 A device stays signed in while it is used | ⬜ [#17] | |
 | S5 Settings lists the signed-in devices | ⬜ [#18] | |
 | S6 A message at every sign-in and when a way in changes | ⬜ [#19] | |
@@ -164,6 +164,9 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
   `docs/specs/tasks-github.md`, [#35], T3.4.
 - 2026-12-28: The owner said yes to the design and it is built: the Tasks screen of a project shows its GitHub
   issues under their milestones, and a note can be made into an issue. Checked with a stand-in `gh` only.
+- 2026-12-28: [#9] and [#10]: the build runs on Windows, and the page starts in the language of the phone.
+- 2026-12-28: The first three sign-in tasks are built ([#14], [#15], [#16]): `ws web reset` and `ws web signout`,
+  the Browser screen follows a sign-out, and the warning stays while the password alone opens the panel.
 - 2026-12-28: [#26] is done: the panel talks to the shared browser's port only while its own user answers there, and Claude's
   browser tool reaches it through a port that the panel's program holds.
 

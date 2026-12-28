@@ -56,6 +56,8 @@ jobs:
           python3 checks/autostart.py
           python3 checks/caddyfile.py
           python3 checks/issues.py
+          python3 checks/signin.py
+          node checks/lang.mjs
           python3 checks/browser_port.py
 
       - name: Checksum
@@ -68,6 +70,30 @@ jobs:
             dist/ws.py
             dist/ws.py.sha256
           if-no-files-found: error
+
+  # The owner builds on Windows too. Only that it builds there, with Linux line endings.
+  windows:
+    name: Build on Windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - run: npm ci
+
+      - run: npm run build
+
+      - name: The packed file has no CR byte
+        run: python -c "import sys; sys.exit(b'\r' in open('dist/ws.py', 'rb').read())"
 
   python:
     name: Python ${{ matrix.python }}
@@ -88,5 +114,7 @@ jobs:
       - run: python checks/caddyfile.py
       # Stand-ins for gh and git in a temp folder: GitHub is not reached.
       - run: python checks/issues.py
+      # The panel answers on a free port of 127.0.0.1 inside the check, with its settings in a temp folder.
+      - run: python checks/signin.py
       # Stand-in listeners on 127.0.0.1: no Chrome and no tmux.
       - run: python checks/browser_port.py
