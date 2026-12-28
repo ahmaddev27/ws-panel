@@ -107,6 +107,7 @@ for real yet (HANDOFF.md, section 10). One issue holds the list: [#5]. A line th
 | T3.1 👤 | Build on the server | In the Shell of the project, `npm ci && npm run build` ends with a line like `dist/ws.py 1136 KB` | [#6] |
 | T3.2 👤 | The panel on the side | `./dev.sh` opens a second panel at `localhost:8790` in the panel's Browser, and `./dev.sh stop` closes it while the panel in use keeps running | [#6] |
 | T3.3 | The first change, from an issue to the running panel | One issue is closed by a merged pull request, and the panel in use has the change. Suggested: [#22] | [#7] |
+| T3.4 | The task list shows GitHub issues and milestones | The list under "Done when" in `docs/specs/tasks-github.md` holds. Waits for the owner's yes to the design | [#35] |
 
 ## M4 · Hardening
 
@@ -183,6 +184,7 @@ Nothing here needs a milestone to be undone. On the server, as the user `dev`:
 [#5]: https://github.com/ahmaddev27/ws-panel/issues/5
 [#6]: https://github.com/ahmaddev27/ws-panel/issues/6
 [#7]: https://github.com/ahmaddev27/ws-panel/issues/7
+[#35]: https://github.com/ahmaddev27/ws-panel/issues/35
 [#8]: https://github.com/ahmaddev27/ws-panel/issues/8
 [#9]: https://github.com/ahmaddev27/ws-panel/issues/9
 [#10]: https://github.com/ahmaddev27/ws-panel/issues/10

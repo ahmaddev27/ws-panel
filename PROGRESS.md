@@ -10,7 +10,7 @@ Last update: 2026-12-28.
 | M0 · Repository and baseline | 10 | 10 | Done |
 | M1 · First install on a real server | 19 | 8 | The panel is installed. [#4] is next. [#3], the address, waits for M5 |
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
-| M3 · Developing from the panel | 3 | 0 | Needs M1 |
+| M3 · Developing from the panel | 4 | 0 | Needs M1 |
 | M4 · Hardening | 9 | 2 | Open. Needs no server |
 | M5 · Sign-in and remembered devices | 13 | 1 | The owner accepted the spec's answers. [#14] is first |
 
@@ -84,6 +84,7 @@ Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 de
 | T3.1 👤 Build on the server | ⬜ [#6] | |
 | T3.2 👤 The panel on the side | ⬜ [#6] | |
 | T3.3 The first change, from an issue to the running panel | ⬜ [#7] | |
+| T3.4 The task list shows GitHub issues and milestones | ⬜ [#35] | Designed in `docs/specs/tasks-github.md`. Waits for the owner's yes |
 
 ## M4 · Hardening
 
@@ -159,6 +160,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 - 2026-12-28: The owner did [#1] and [#2] on his server with release v2.0.1: the first run of that build on a real
   machine. The panel runs and answers on the server only. What was there before was not restarted by it.
 - 2026-12-28: The owner chose a name for the panel: [#1] is closed. [#3] moves behind M5.
+- 2026-12-28: The owner asked for the task list to be tied to GitHub issues and milestones. Designed in
+  `docs/specs/tasks-github.md`, [#35], T3.4.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
@@ -167,6 +170,7 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 [#5]: https://github.com/ahmaddev27/ws-panel/issues/5
 [#6]: https://github.com/ahmaddev27/ws-panel/issues/6
 [#7]: https://github.com/ahmaddev27/ws-panel/issues/7
+[#35]: https://github.com/ahmaddev27/ws-panel/issues/35
 [#8]: https://github.com/ahmaddev27/ws-panel/issues/8
 [#9]: https://github.com/ahmaddev27/ws-panel/issues/9
 [#10]: https://github.com/ahmaddev27/ws-panel/issues/10
