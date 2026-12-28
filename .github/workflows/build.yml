@@ -57,6 +57,7 @@ jobs:
           python3 checks/caddyfile.py
           python3 checks/issues.py
           python3 checks/signin.py
+          python3 checks/files.py
           node checks/lang.mjs
           python3 checks/browser_port.py
 
@@ -116,5 +117,7 @@ jobs:
       - run: python checks/issues.py
       # The panel answers on a free port of 127.0.0.1 inside the check, with its settings in a temp folder.
       - run: python checks/signin.py
+      # A temp folder only: what this user may not do to a file is patched.
+      - run: python checks/files.py
       # Stand-in listeners on 127.0.0.1: no Chrome and no tmux.
       - run: python checks/browser_port.py
