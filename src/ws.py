@@ -215,12 +215,17 @@ def read_json(path, default):
 def write_private(path, text, mode=0o600, sync=False):
     tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    with os.fdopen(fd, "wb") as f:
-        f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
-        if sync:
-            f.flush()
-            os.fsync(f.fileno())
-    os.replace(tmp, str(path))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
+            if sync:
+                f.flush()
+                os.fsync(f.fileno())
+        os.replace(tmp, str(path))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def write_json(path, data, sync=False):
@@ -5057,6 +5062,16 @@ def device_name(ua):
     return " · ".join(x for x in found if x)
 
 
+def as_address(ip):
+    """`ip` when it is an address, else "". An IPv6 visitor comes as the first four groups, its network."""
+    for whole in (ip, ip + "::"):
+        with contextlib.suppress(ValueError):
+            if "%" not in whole:  # a zone may hold any text
+                ipaddress.ip_address(whole)
+                return ip
+    return ""
+
+
 def tidy_sessions(c, now):
     """Drop sessions that ran out, and records without a session."""
     c["sessions"] = {k: v for k, v in c.get("sessions", {}).items() if v > now}
@@ -5069,9 +5084,9 @@ def last_use(c, sid):
     return record["used"] if record else c["sessions"][sid] - SESSION_DAYS * 86400
 
 
-def cap_sessions(c):
-    """Keep the MAX_DEVICES that were used last."""
-    for sid in sorted(c["sessions"], key=lambda k: last_use(c, k))[:-MAX_DEVICES]:
+def cap_sessions(c, new):
+    """Keep MAX_DEVICES: the session just made, whatever the clock says, and of the others those used last."""
+    for sid in sorted((k for k in c["sessions"] if k != new), key=lambda k: last_use(c, k))[:1 - MAX_DEVICES]:
         del c["sessions"][sid]
         c["devices"].pop(sid, None)
 
@@ -5082,7 +5097,7 @@ def renew_session(sid, ip):
     record = c.get("devices", {}).get(sid)
     if not record or c.get("sessions", {}).get(sid, 0) <= now or now - record["used"] <= USED_EVERY:
         return
-    record.update(used=now, ip=ip)
+    record.update(used=now, ip=as_address(ip))
     c["sessions"][sid] = min(now + SESSION_DAYS * 86400, record["at"] + SESSION_MAX_DAYS * 86400)
     tidy_sessions(c, now)
     save_panel(c)
@@ -5362,7 +5377,7 @@ class PanelState:
             c.setdefault("sessions", {})[sid] = now + SESSION_DAYS * 86400
             c.setdefault("devices", {})[sid] = dict(device, at=now, used=now)
             tidy_sessions(c, now)
-            cap_sessions(c)
+            cap_sessions(c, sid)
             save_panel(c)
         return token
 
@@ -6259,7 +6274,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def device(self, d, how, ip):
         """The record of a device that signs in. The header of the browser is not kept, only the name made from it."""
-        return {"name": device_name(self.headers.get("User-Agent") or ""), "app": d.get("app") is True, "how": how, "ip": ip}
+        return {"name": device_name(self.headers.get("User-Agent") or ""), "app": d.get("app") is True, "how": how, "ip": as_address(ip)}
 
     def upload(self, q, n):
         """Save a file into a folder or attach it to a chat, or read a skill archive."""

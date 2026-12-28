@@ -531,10 +531,10 @@ AGENTS = (("iPhone · Safari", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac
           ("", "<b>made-up</b>/1.0"))
 
 
-def signs_in(agent="", **more):
+def signs_in(agent="", via="", **more):
     """(the cookie, the whole Set-Cookie header)"""
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
-    c.request("POST", "/api/login", json.dumps(dict(more, password="other-password")), {"X-WS": "1", "User-Agent": agent})
+    c.request("POST", "/api/login", json.dumps(dict(more, password="other-password")), {"X-WS": "1", "User-Agent": agent, "X-Forwarded-For": via})
     r = c.getresponse()
     r.read()
     c.close()
@@ -651,6 +651,56 @@ held_off = status == 200 and waited < 1 and expiry(cookie) == before
 other.wait(30)
 ok("renewal: a request does not wait for the lock, and a later one renews", held_off and alive(cookie) == 200 and expiry(cookie) > before + DAY)
 
+# a session that is ended after the request was let in, and before the lock is taken
+def ended_meanwhile(end):
+    """Is it still ended after the renewal that was on its way?"""
+    cookie = signs_in()[0]
+    aged(cookie, 2 * 3600)
+    real = ws.P.touch
+
+    def touch(sid, ip):
+        end()
+        real(sid, ip)
+
+    ws.P.touch = touch
+    status = alive(cookie)
+    del ws.P.touch
+    return status == 200 and not door().get("sessions")
+
+
+ok("renewal: does not bring back a session that ws web signout ended meanwhile",
+   ended_meanwhile(lambda: cli("web", "signout")) and not door().get("devices"))
+ok("renewal: nor one that version 2.0 ended, which leaves the record", ended_meanwhile(lambda: edit(lambda c: c.update(sessions={}))))
+
+# the address
+odd = record(signs_in(via="bad \x1b[31m\ttext")[0])
+ok("address: text that is not an address is not stored", odd.get("ip") == "")
+ok("address: an IPv6 visitor is stored as its network", record(signs_in(via="2001:db8:85a3:8d3::1")[0]).get("ip") == "2001:db8:85a3:8d3")
+cookie = signs_in()[0]
+aged(cookie, 2 * 3600)
+ws.P.touch(sid_of(cookie), "fe80::1%\x00text")
+ok("address: a renewal keeps the same rule", record(cookie).get("ip") == "" and record(cookie)["used"] > time.time() - 60)
+
+# a write that fails
+before, real_fsync = ws.PANEL_CFG.read_bytes(), os.fsync
+
+
+def full(fd):
+    raise OSError(28, "No space left on device")
+
+
+os.fsync = full
+failure = None
+try:
+    ws.save_panel({"sessions": {}})
+except OSError as e:
+    failure = e
+os.fsync = real_fsync
+ok("writing: a failed write leaves the file as it was and no .tmp beside it",
+   failure is not None and ws.PANEL_CFG.read_bytes() == before and not list(ws.WS_HOME.glob("*.tmp")))
+ws.sign_out_all()
+cookie = signs_in()[0]
+
 # the hard limit
 aged(cookie, 2 * 3600, at_ago=89 * DAY, expires_in=DAY / 2)
 stopped = alive(cookie) == 200 and expiry(cookie) == record(cookie).get("at", 0) + 90 * DAY
@@ -683,6 +733,13 @@ many.append("ws_s=" + signed())
 left = [m for m in many if expiry(m)]
 ok("limit: 21 sign-ins leave 20 sessions and 20 records, without the one used longest ago",
    len(door()["sessions"]) == 20 and len(door().get("devices", {})) == 20 and left == many[:5] + many[6:])
+
+ws.sign_out_all()
+many = ["ws_s=" + signed() for _ in range(20)]
+for one in many:
+    aged(one, -3600)  # used "later" than now: the clock went back since
+newest = "ws_s=" + signed()
+ok("limit: the session just made stays, though the clock went back", len(door()["sessions"]) == 20 and alive(newest) == 200)
 
 # a session that version 2.0 made has no record
 ws.sign_out_all()
