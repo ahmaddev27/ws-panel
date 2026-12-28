@@ -2523,11 +2523,21 @@ def saved_ar():
     return load_state().get("lang") == "ar"
 
 
+def alert_hook():
+    """The owner's own command for alerts, when it can be run."""
+    hook = WS_HOME / "notify"
+    return hook if hook.is_file() and os.access(str(hook), os.X_OK) else None
+
+
+def can_alert():
+    return bool(alert_hook() or read_json(WS_HOME / "telegram.json", {}).get("token"))
+
+
 def notify(text):
     text = text.ar if saved_ar() and isinstance(text, T) else str(text)
     sent = False
-    hook = WS_HOME / "notify"
-    if hook.is_file() and os.access(str(hook), os.X_OK):
+    hook = alert_hook()
+    if hook:
         sent = sh([str(hook), text], timeout=30)[0] == 0
     tg = read_json(WS_HOME / "telegram.json", {})
     if tg.get("token"):
@@ -5078,7 +5088,9 @@ def network(ip):
     mapped = getattr(a, "ipv4_mapped", None)  # first: Python versions differ in what else such an address is
     if mapped:
         return str(mapped)
-    if a.version == 4 or a.is_loopback:
+    if a.is_loopback:  # one visitor, the server itself, shown as such
+        return "::1" if a.version == 6 else "127.0.0.1"
+    if a.version == 4:
         return ip
     return ":".join("%x" % int(group, 16) for group in a.exploded.split(":")[:4])
 
@@ -5125,6 +5137,71 @@ def renew_session(sid, ip):
     c["sessions"][sid] = min(now + SESSION_DAYS * 86400, record["at"] + SESSION_MAX_DAYS * 86400)
     tidy_sessions(c, now)
     save_panel(c)
+
+
+def device_row(c, sid, me):
+    record = c["devices"].get(sid) or {}  # none for a session made by version 2.0
+    used = last_use(c, sid)
+    return {"id": sid[:12], "name": record.get("name", ""), "app": bool(record.get("app")), "how": record.get("how", ""),
+            "at": record.get("at", used), "used": used, "ends": c["sessions"][sid], "ip": record.get("ip", ""),
+            "guest": bool(record.get("guest")), "me": sid == me, "old": not record}
+
+
+def device_list(c, me=""):
+    """The signed-in devices, the one that asks first and then by last use. Nothing is written."""
+    tidy_sessions(c, time.time())
+    order = sorted(c["sessions"], key=lambda sid: (sid != me, -last_use(c, sid)))
+    return [device_row(c, sid, me) for sid in order]
+
+
+def end_sessions(which, me, mark):
+    """Sign out the devices that `which` picks, asked by the session `me`. Returns how many they were."""
+    with locked("panel"):
+        c = read_json(PANEL_CFG, {})
+        must_hold(c, mark)
+        tidy_sessions(c, time.time())
+        if me not in c["sessions"]:  # signed out while this request was on its way
+            raise Stale(NOT_YOU)
+        gone = [sid for sid in c["sessions"] if which(sid)]
+        for sid in gone:
+            del c["sessions"][sid]
+            c["devices"].pop(sid, None)
+        if gone:
+            save_panel(c)
+    return len(gone)
+
+
+def end_device(short, me, mark):
+    """`short` is the id that the page has: the start of the session's hash."""
+    if not re.fullmatch(r"[0-9a-f]{12}", short):
+        raise Err("Bad request")
+    if not end_sessions(lambda sid: sid.startswith(short), me, mark):
+        raise Err("That device is already signed out", "الجهاز طالع من قبل")
+
+
+WAYS_IN = {"key": "with Face ID or fingerprint", "pw": "with the password", "code": "with the password and a code"}
+
+
+def on_screen(text):
+    """A stored text as a terminal may print it."""
+    return "".join(x for x in str(text) if x.isprintable())
+
+
+def device_line(d):
+    def when(t):
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
+    if d["old"]:
+        return "Signed in before the update   out by %s" % when(d["ends"])
+    name = (on_screen(d["name"]) or "Unknown device") + (" (home screen)" if d["app"] else "")
+    ip = on_screen(d["ip"])
+    return "%-32s %-28s signed in %s   last used %s   %s" % (
+        name, WAYS_IN.get(d["how"], "?"), when(d["at"]), when(d["used"]), "this server" if ip in ("", "127.0.0.1", "::1") else ip)
+
+
+def print_devices():
+    own_panel(need_password=True)
+    rows = device_list(door_file())
+    print("\n".join(map(device_line, rows)) if rows else "No device is signed in.")
 
 
 def b64u(b):
@@ -5419,10 +5496,11 @@ def public_ip():
     return ""
 
 
-def api_door(host):
+def api_door(host, me=""):
     c = read_json(PANEL_CFG, {})
+    keys = [{"id": k["id"], "name": k["name"], "at": k.get("at", 0), "here": k.get("rp") == key_name(host)} for k in c.get("keys", [])]
     ip = P.cached("ip", 86400, public_ip)
-    return {"keys": [{"id": k["id"], "name": k["name"]} for k in c.get("keys", []) if k.get("rp") == key_name(host)], "totp": bool(c.get("totp")),
+    return {"keys": keys, "devices": device_list(c, me), "notify": can_alert(), "totp": bool(c.get("totp")),
             "url": c.get("url", ""), "ip": ip, "free": ip.replace(".", "-") + ".sslip.io" if ip else ""}
 
 
@@ -5767,7 +5845,7 @@ def door_changed():
     threading.Thread(target=watch_pass, daemon=True).start()
 
 
-def api_do(d, host="", mark=None):
+def api_do(d, host="", mark=None, me=""):
     """Actions from the page. Long ones return {"job": id}, terminals return {"p", "w"}."""
     mark = mark or door_mark()
     op, p = str(d.get("op") or ""), str(d.get("p") or "")
@@ -5901,6 +5979,12 @@ def api_do(d, host="", mark=None):
             c = read_json(PANEL_CFG, {})
             c["keys"] = [k for k in c.get("keys", []) if k["id"] != g("id")]
             save_panel(c)
+        return {}
+    elif op == "device.end":
+        end_device(g("id"), me, mark)
+        return {}
+    elif op == "device.end_others":
+        end_sessions(lambda sid: sid != me, me, mark)
         return {}
     elif op == "totp.on":
         codes = totp_on(g("secret"), g("code"), mark)
@@ -6144,7 +6228,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.raw(q)
         if u.path == "/api/fs/zip":
             return self.zip(q)
-        res = api_door(self.host()) if u.path == "/api/door" else api_get(u.path, q)
+        res = api_door(self.host(), token_id(self.token())) if u.path == "/api/door" else api_get(u.path, q)
         self.reply(404, {"error": "not found"}) if res is None else self.reply(200, res)
 
     def static(self, name):
@@ -6276,7 +6360,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             P.end_session(self.token())
             return self.reply(200, {}, extra=[self.cookie("", 0)])
         if u.path == "/api/do":
-            return self.reply(200, api_do(d, self.host(), mark))
+            return self.reply(200, api_do(d, self.host(), mark, token_id(self.token())))
         if u.path == "/api/fs/write":
             return self.reply(200, fs_write(d.get("path"), str(d.get("text") or ""), str(d.get("v") or "")))
         if u.path not in ("/api/say", "/api/choose", "/api/keys", "/api/resize"):
@@ -6703,7 +6787,9 @@ def ask_password():
 
 
 def cmd_door(action):
-    """`ws web passwd|reset|signout`: who gets into the panel, changed from a terminal."""
+    """`ws web passwd|reset|signout|devices`: who gets into the panel, seen and changed from a terminal."""
+    if action == "devices":
+        return print_devices()
     if action == "signout":
         sign_out_all()
         print("Every device is signed out of the panel. The password, Face ID and the code from an app are as they were.")
@@ -6762,6 +6848,7 @@ HELP = """ws %s - every project gets a folder, a tmux session and Claude Code, w
   ws web restart|passwd            restart the panel, or change its password
   ws web reset                     locked out: a new password, and Face ID and the code from an app are removed
   ws web signout                   sign every device out of the panel
+  ws web devices                   the devices that are signed in to the panel
   ws chrome up|stop                the shared browser
   ws doctor                        check the server
   ws uninstall                     take the panel off this server; your projects stay
@@ -6818,7 +6905,7 @@ def main(argv=None):
     x.add_argument("--allow-public", action="store_true")
     sub.add_parser("watch")
     sub.add_parser("autostart").add_argument("state", nargs="?", choices=["on", "off", "status"], default="status")
-    sub.add_parser("web").add_argument("action", nargs="?", choices=["passwd", "reset", "signout", "restart"])
+    sub.add_parser("web").add_argument("action", nargs="?", choices=["passwd", "reset", "signout", "devices", "restart"])
     sub.add_parser("domain").add_argument("name", nargs="?", default="")
     sub.add_parser("chrome").add_argument("action", choices=["up", "stop"])
     sub.add_parser("doctor")
@@ -6903,7 +6990,7 @@ def main(argv=None):
             autostart_set(a.state == "on")
         print("autostart is %s" % ("on" if CRON_TAG.encode() in cron_table() else "off"))  # says why when it cannot tell
     elif a.cmd == "web":
-        if a.action in ("passwd", "reset", "signout"):
+        if a.action in ("passwd", "reset", "signout", "devices"):
             cmd_door(a.action)
         elif a.action == "restart":
             restart_panel()

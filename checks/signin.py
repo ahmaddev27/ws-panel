@@ -760,6 +760,97 @@ request("POST", "/api/logout", {}, cookie="ws_s=from-before")
 ok("old session: can be ended, and the other device keeps its record",
    alive("ws_s=from-before") == 401 and list(door().get("devices", {})) == [sid_of(another)])
 
+
+# ---- the list of signed-in devices, and signing them out from it
+def opened(cookie):
+    return request("GET", "/api/door", cookie=cookie)[1]
+
+
+def rows(cookie):
+    return opened(cookie).get("devices", [])
+
+
+def short(cookie):
+    return sid_of(cookie)[:12]
+
+
+def end(cookie, did):
+    return ask(cookie, op="device.end", id=did)
+
+
+ws.sign_out_all()
+first, second, third = signs_in(AGENTS[0][1], app=True)[0], signs_in(AGENTS[3][1], via="203.0.113.9")[0], signs_in()[0]
+aged(second, 2 * 86400)
+aged(third, 60)
+listed = rows(first)
+ok("list: this device first, then by last use", [(d["id"], d["me"]) for d in listed] == [(short(first), True), (short(third), False), (short(second), False)])
+row = listed[2] if len(listed) == 3 else {}
+ok("list: what is known about a device, without its token or the whole hash",
+   sorted(row) == ["app", "at", "ends", "guest", "how", "id", "ip", "me", "name", "old", "used"] and row["name"] == "Windows · Edge"
+   and row["how"] == "pw" and row["ip"] == "203.0.113.9" and row["ends"] == expiry(second) and row["old"] is False)
+
+odd_ids = [end(first, x) for x in ("", "abc", sid_of(second), "G" * 12, short(second) + "\n")]
+ok("end: an id that is not 12 hex characters is 400", odd_ids == [(400, {"error": "Bad request"})] * 5 and alive(second) == 200)
+ok("end: the other device gets 401 and this one stays", end(first, short(second))[0] == 200 and alive(second) == 401
+   and alive(first) == 200 and alive(third) == 200 and sid_of(second) not in door().get("devices", {}))
+status, data = end(first, short(second))
+ok("end: again is 400, and says why", status == 400 and data.get("error") == "That device is already signed out")
+
+fourth = signs_in()[0]
+ok("end others: only the device that asked stays", ask(first, op="device.end_others")[0] == 200 and alive(first) == 200
+   and alive(third) == 401 and alive(fourth) == 401 and list(door()["sessions"]) == [sid_of(first)] == list(door()["devices"]))
+
+fifth = signs_in()[0]
+ok("end: this device's own id signs it out", end(fifth, short(fifth))[0] == 200 and alive(fifth) == 401 and alive(first) == 200)
+
+sixth = signs_in()[0]
+end(first, short(sixth))
+e = refusal(ws.api_do, {"op": "device.end_others"}, "", ws.door_mark(), sid_of(sixth))
+ok("end others: asked by a session that was ended meanwhile, it signs nobody out", isinstance(e, ws.Stale) and alive(first) == 200)
+mark = ws.door_mark()
+ws.set_password("other-password")
+late = signs_in()[0], signs_in()[0]
+e = refusal(ws.api_do, {"op": "device.end_others"}, "", mark, sid_of(late[0]))
+ok("end others: asked with the old password, it signs nobody out", isinstance(e, ws.Stale) and alive(late[1]) == 200)
+
+ws.sign_out_all()
+first = signs_in()[0]
+edit(lambda c: c["sessions"].update({ws.token_id("from-before"): time.time() + 3 * DAY}))
+old_row = next((d for d in rows(first) if d["old"]), {})
+ok("old session: listed without a name or an address, and can be ended", old_row.get("name") == "" and old_row.get("ip") == ""
+   and end(first, old_row["id"])[0] == 200 and alive("ws_s=from-before") == 401)
+
+tg = ws.WS_HOME / "telegram.json"
+quiet = opened(first).get("notify")
+ws.write_json(tg, {"token": "made-up", "chat": 1})
+told = opened(first).get("notify")
+tg.unlink()
+ok("list: says whether an alert can reach the owner", quiet is False and told is True)
+
+edit(lambda c: c.update(keys=[{"id": "old-key", "name": "Phone", "rp": "panel.example.com", "at": 1700000000}]))
+ok("keys: one of another address is listed as not working here",
+   opened(first).get("keys") == [{"id": "old-key", "name": "Phone", "at": 1700000000, "here": False}])
+ok("keys: it does not offer Face ID on the sign-in form", opened(first)["keys"] and request("GET", "/api/hello")[1] == {"passkey": False})
+edit(lambda c: c["keys"].append({"id": "new-key", "name": "Mac", "rp": "127.0.0.1"}))
+both = [(k["id"], k["here"]) for k in opened(first)["keys"]]
+ok("keys: both are listed, and the one of the other address can be removed", both == [("old-key", False), ("new-key", True)]
+   and ask(first, op="passkey.rm", id="old-key")[0] == 200 and [k["id"] for k in opened(first)["keys"]] == ["new-key"])
+
+second = signs_in(AGENTS[0][1], app=True, via="203.0.113.9")[0]
+edit(lambda c: c["devices"][sid_of(second)].update(name="Phone\x1b[2J\nx", ip="1.2.3.4\r\x07"))
+before = ws.PANEL_CFG.read_bytes()
+code, out = cli("web", "devices")
+lines = out.strip().splitlines()
+ok("ws web devices: one line for each signed-in device, and the file is as it was", code == 0 and len(lines) == 2 and ws.PANEL_CFG.read_bytes() == before)
+ok("ws web devices: name, way in, both times and the address", any("(home screen)" in x and "with the password" in x and "signed in 2" in x
+   and "last used 2" in x and "1.2.3.4" in x for x in lines) and any("this server" in x for x in lines))
+ok("ws web devices: stored text cannot drive the terminal", "Phone[2Jx" in out and "\x1b" not in out and "\x07" not in out)
+ws.sign_out_all()
+code, out = cli("web", "devices")
+ok("ws web devices: says when nobody is signed in", code == 0 and "No device" in out)
+code, out = cli("web", "devices", WS_HOME=str(tmp / "nowhere"))
+ok("ws web devices: refused where there is no panel, nothing made", code == 1 and "ws setup" in out and not (tmp / "nowhere").exists())
+
 # ---- signing in while the panel is being guessed at, with a real key and real signatures
 def point(times):
     total = None
@@ -904,6 +995,7 @@ for one in ("2001:db8:1::5", "2001:db8:1::6", "2001:0db8:0001:0000:aaaa::1"):
     send({"password": "wrong-password"}, one)
 ok("address: every way of writing an IPv6 network is one visitor", list(ws.P.fails) == ["2001:db8:1:0"] and ws.as_address("2001:db8:1:0") == "2001:db8:1:0")
 ok("address: an IPv4 one written as IPv6 is that IPv4 one", ws.network("::ffff:127.0.0.1") == "127.0.0.1" and ws.network("::ffff:203.0.113.9") == "203.0.113.9")
+ok("address: every IPv4 loopback address is this server", ws.network("127.8.9.1") == "127.0.0.1" and ws.network("::1") == "::1")
 
 guarded("known-password")
 for i in range(500):
