@@ -2819,9 +2819,9 @@ def port_busy(n):
 def chrome_dial(port, timeout=2):
     """A connection to the browser's port, handed out only when a program of ours holds the other end. Nothing is sent before that."""
     s = socket.create_connection(("127.0.0.1", port), timeout=timeout)
-    end = time.time() + timeout
+    end = time.monotonic() + timeout
     who = peer_uid(s)
-    while who is None and time.time() < end:  # the list names no owner until the other side has accepted
+    while who is None and time.monotonic() < end:  # the list names no owner until the other side has accepted
         time.sleep(0.02)
         who = peer_uid(s)
     if who == os.getuid():
@@ -3110,9 +3110,17 @@ def chrome_rank():
                         f.write("600")
 
 
+def chrome_gone():
+    """True only when tmux itself answered that there is no browser window. A tmux that failed says nothing."""
+    rc, out = tmux("list-windows", "-a", "-F", "#{session_name}\t#{window_name}")
+    if rc == 0:
+        return "%s\tchrome" % PANEL not in out.splitlines()
+    return "no server running" in out or "error connecting to" in out and "No such file" in out
+
+
 def chrome_forget_gone():
     """A port file without a browser window is a leftover: its number says nothing about who answers there."""
-    if "chrome" not in win_map().get(PANEL, {}):
+    if chrome_gone():
         with contextlib.suppress(OSError):
             CHROME_AT.unlink()
 
@@ -3289,6 +3297,13 @@ IS_FIELD = ("(()=>{let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowR
             "e.tagName==='TEXTAREA'||e.tagName==='INPUT'&&!/^(button|submit|checkbox|radio|range|color|file|image|reset)$/.test(e.type))})()")
 
 
+def is_mcp(pid):
+    """Is it `ws _mcp`, whose port belongs to Claude's browser tool and is no site to open?"""
+    with contextlib.suppress(OSError), open("/proc/%s/cmdline" % pid, "rb") as f:
+        return b"\0_mcp\0" in f.read()
+    return False
+
+
 def dev_ports():
     """Programs of yours that listen on this server: [{"port", "what"}], for opening localhost sites."""
     mine, res = {}, []
@@ -3309,7 +3324,7 @@ def dev_ports():
             for fd in os.listdir("/proc/%s/fd" % d):
                 t = os.readlink("/proc/%s/fd/%s" % (d, fd))
                 port = mine.pop(t[8:-1], 0) if t.startswith("socket:[") else 0
-                if port and port not in (PORT, chrome_port()):
+                if port and port not in (PORT, chrome_port()) and not is_mcp(d):
                     cwd = os.path.realpath(os.readlink("/proc/%s/cwd" % d))
                     name = next((n for r, n in roots.items() if cwd == r or cwd.startswith(r + "/")), "")
                     with open("/proc/%s/comm" % d) as h:
@@ -3628,75 +3643,82 @@ def chrome_shot(project):
     return {"path": str(f.resolve()), "url": t["url"]}
 
 
-OTHER_PORT = Err("Your browser does not answer where Claude's browser tool looks for it. Restart Claude in this project, then try again.",
-                 "متصفحك مش على المنفذ اللي بتدوّر عليه أداة المتصفح تبعت Claude . شغّل Claude من جديد بهالمشروع وجرّب كمان مرة.")
+def read_head(c):
+    """The first request of a connection, up to the end of its headers."""
+    head = b""
+    while b"\r\n\r\n" not in head and len(head) < 65536:
+        more = c.recv(4096)
+        if not more:
+            break
+        head += more
+    return head
 
 
-def browser_for_tool(port):
-    """Open the browser for a call of Claude's tool. Returns None when the call may go on: the tool knows one port for its whole
-    life, so it gets a call only while our own browser answers on that port. Otherwise returns what stands in the way."""
-    why = None
-    os.environ["WS_CHROME_PORT"] = str(port)
-    try:
-        chrome_up()
-        CHROME_USED.touch()
-    except Err as e:
-        why = e
-    except OSError:
-        pass
-    return None if chrome_port() == port and chrome_on() else why or OTHER_PORT
+def pipe_on(a, b):
+    """Bytes from one to the other until either side ends, and then both are done."""
+    with contextlib.suppress(OSError):
+        for data in iter(lambda: a.recv(65536), b""):
+            b.sendall(data)
+    for s in (a, b):
+        with contextlib.suppress(OSError):
+            s.shutdown(socket.SHUT_RDWR)
 
 
-def mcp_refusal(line, why):
-    """The answer to a tool call that is not passed on, or nothing for a line that asks for no answer."""
-    try:
-        n = json.loads(line)["id"]
-    except (ValueError, KeyError, TypeError):
+def renamed(reply, real, own):
+    """The browser's answer with the addresses in it pointing back at the tool's own port."""
+    head, _, body = reply.partition(b"\r\n\r\n")
+    if not head:
         return b""
-    text = why.ar if saved_ar() else str(why)
-    return json.dumps({"jsonrpc": "2.0", "id": n, "result": {"isError": True, "content": [{"type": "text", "text": text}]}}).encode() + b"\n"
+    body = body.replace(b"127.0.0.1:%d" % real, b"127.0.0.1:%d" % own)
+    head = re.sub(br"(?i)Content-Length: *\d+", b"Content-Length: %d" % len(body), head)
+    return head + b"\r\nConnection: close\r\n\r\n" + body
 
 
-def mcp_say(data, lock):
-    """One whole line to Claude: the tool server and we both write there."""
-    with lock:
-        sys.stdout.buffer.write(data)
-        sys.stdout.buffer.flush()
+class ToolDoor(http.server.BaseHTTPRequestHandler):
+    """The port that Claude's browser tool is given. It stays ours for as long as the tool runs, lets in our own user only,
+    and passes each connection on to the browser through chrome_dial. A Host that is not this port is left as it came,
+    so the relay still refuses it."""
 
+    def handle(self):
+        if same_user(self.connection):
+            with contextlib.suppress(OSError):
+                self.pass_on(self.connection, self.server.server_port)
 
-def mcp_pass_back(src, lock):
-    with contextlib.suppress(OSError, ValueError), src:
-        for line in src:
-            mcp_say(line, lock)
+    def pass_on(self, c, own):
+        real = chrome_port()
+        with chrome_dial(real) as b:
+            b.settimeout(None)
+            head = read_head(c).replace(b"127.0.0.1:%d" % own, b"127.0.0.1:%d" % real)
+            if b"\r\nupgrade: websocket" in head.lower():
+                b.sendall(head)
+                back = threading.Thread(target=pipe_on, args=(b, c), daemon=True)
+                back.start()
+                pipe_on(c, b)
+                back.join()
+            else:  # one question to a connection, so that each answer is read whole
+                b.sendall(head.replace(b"\r\n", b"\r\nConnection: close\r\n", 1))
+                c.sendall(renamed(b"".join(iter(lambda: b.recv(65536), b"")), real, own))
 
 
 def run_mcp():
     """Claude's own way into the shared browser: Google's chrome-devtools-mcp, with the browser started when it is first used."""
     argv = shlex.split(os.environ.get("WS_CHROME_MCP") or "npx -y chrome-devtools-mcp@1")
-    port = chrome_port() if chrome_on() else 0
-    if not port:  # the tool server wants to know the port from the start: settle on one now, and open Chrome there later
-        port = as_int(os.environ.get("WS_CHROME_PORT"), 9333)
-        while port_busy(port):
-            port += 1
-    p = subprocess.Popen(argv + ["--browserUrl", "http://127.0.0.1:%d" % port, "--no-usage-statistics", "--no-performance-crux"],
-                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    lock = threading.Lock()
-    back = threading.Thread(target=mcp_pass_back, args=(p.stdout, lock), daemon=True)
-    back.start()
+    door = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ToolDoor)
+    door.daemon_threads = True
+    threading.Thread(target=door.serve_forever, daemon=True).start()
+    p = subprocess.Popen(argv + ["--browserUrl", "http://127.0.0.1:%d" % door.server_port, "--no-usage-statistics", "--no-performance-crux"], stdin=subprocess.PIPE)
     try:
         for line in sys.stdin.buffer:
-            why = browser_for_tool(port) if b'"tools/call"' in line else None
-            if why:
-                mcp_say(mcp_refusal(line, why), lock)
-                continue
+            if b'"tools/call"' in line:
+                with contextlib.suppress(Err, OSError):
+                    chrome_up()
+                    CHROME_USED.touch()
             p.stdin.write(line)
             p.stdin.flush()
         p.stdin.close()
     except (OSError, KeyboardInterrupt):
         p.terminate()
-    rc = p.wait()
-    back.join(5)  # its last answers; a program it left behind may hold the pipe open
-    return rc
+    return p.wait()
 
 
 # ------------------------------------------------------------------- files

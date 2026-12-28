@@ -14,6 +14,7 @@ import shlex
 import shutil
 import signal
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -22,6 +23,7 @@ import types
 from pathlib import Path
 
 TOOL = """import sys
+sys.stdout.buffer.write(" ".join(sys.argv[1:]).encode() + b"\\n")
 for line in iter(sys.stdin.buffer.readline, b""):
     sys.stdout.buffer.write(b"tool got " + line)
     sys.stdout.buffer.flush()
@@ -94,7 +96,7 @@ def as_another_user(check):
 
 signal.alarm(120)  # a hang fails the check instead of holding it
 tmp = Path(tempfile.mkdtemp())
-os.environ.update(HOME=str(tmp), WS_HOME=str(tmp / ".ws"))
+os.environ.update(HOME=str(tmp), WS_HOME=str(tmp / ".ws"), WS_ROOT=str(tmp / "projects"))
 (tmp / ".ws").mkdir()
 spec = importlib.util.spec_from_file_location("ws", str(Path(__file__).resolve().parent.parent / "src" / "ws.py"))
 ws = importlib.util.module_from_spec(spec)
@@ -138,8 +140,8 @@ for name, call in (("dial", lambda: ws.chrome_dial(port)), ("chrome_json", lambd
 ok("another user's listener: the browser is not on", not ws.chrome_on())
 heard(other)
 real_json, ws.chrome_json = ws.chrome_json, lambda path, timeout=2: {"webSocketDebuggerUrl": "ws://127.0.0.1/devtools/browser/shared"}
-ok("another user takes over after the first question: Cdp refuses", refused(lambda: ws.Cdp(lambda m: None)))
-ok("another user takes over after the first question: Cdp sends nothing", heard(other) == b"")
+ok("the far end's owner changes after the first question: Cdp refuses", refused(lambda: ws.Cdp(lambda m: None)))
+ok("the far end's owner changes after the first question: Cdp sends nothing", heard(other) == b"")
 ws.chrome_json = real_json
 ws.peer_uid = real_uid
 
@@ -179,59 +181,121 @@ threading.Thread(target=lambda: kept.extend([mute.accept(), mute.accept()]), dae
 start = time.time()
 ok("accepted but never answered: not on, and no hang", not ws.chrome_on() and time.time() - start < 30)
 
-# Claude's browser tool: a call goes on only while our browser answers on the tool's port
-ws.chrome_up = lambda wait=25: True  # no Chrome and no tmux here
-at(ours)
-ok("tool: our browser on its port: the call goes on", ws.browser_for_tool(ours) is None)
-ok("tool: the browser is on another port: held back", ws.browser_for_tool(port) is ws.OTHER_PORT)
-ws.peer_uid = foreign
-ok("tool: another user answers there: held back", ws.browser_for_tool(ours) is ws.OTHER_PORT)
+# Claude's browser tool has a port of its own, and reaches the browser through it
+ASK = b"GET /json/version HTTP/1.1\r\nHost: %s\r\n\r\n"
+
+
+class Relayish(Browser):
+    """Like the relay: it names its own port in the answer, and takes no other Host."""
+    def do_GET(self):
+        at_ = "127.0.0.1:%d" % self.server.server_port
+        if self.headers["Host"] != at_:
+            return self.send_error(403)
+        if self.headers.get("Upgrade"):
+            self.wfile.write(b"HTTP/1.1 101 Switching Protocols\r\n\r\n")
+            self.wfile.write(self.rfile.read(4))
+            self.close_connection = True
+            return
+        b = json.dumps({"webSocketDebuggerUrl": "ws://%s/devtools/browser/shared" % at_}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+
+def serve(handler):
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    s.daemon_threads = True
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s.server_port
+
+
+def ask(port, request, then=b""):
+    """Everything that comes back for a request, and for the bytes sent after its answer began."""
+    with socket.create_connection(("127.0.0.1", port), timeout=20) as c:
+        got = b""
+        try:
+            c.sendall(request)
+            if then:
+                got = c.recv(4096)
+                c.sendall(then)
+            return got + b"".join(iter(lambda: c.recv(4096), b""))
+        except ConnectionError:
+            return got
+
+
+browser, door = serve(Relayish), serve(ws.ToolDoor)
+own = b"127.0.0.1:%d" % door
+at(browser)
+reply = ask(door, ASK % own)
+body = reply.partition(b"\r\n\r\n")[2]
+ok("tool's port: the answer names the tool's port", json.loads(body)["webSocketDebuggerUrl"] == "ws://%s/devtools/browser/shared" % own.decode())
+ok("tool's port: its length matches", b"Content-Length: %d\r\n" % len(body) in reply)
+upgrade = b"GET /devtools/browser/shared HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\n\r\n" % own
+ok("tool's port: a WebSocket goes both ways", ask(door, upgrade, b"ping").endswith(b"\r\n\r\nping"))
+ok("tool's port: another Host stays refused", ask(door, ASK % b"example.invalid").split()[1] == b"403")
+
+ws.peer_uid = lambda sock: foreign(sock) if sock.getsockname()[1] == door else real_uid(sock)
+ok("tool's port: another user is not let in", ask(door, ASK % own) == b"")
+ws.peer_uid = real_uid
+other, port = listener()
+at(port)
+ws.peer_uid = lambda sock: foreign(sock) if sock.getpeername()[1] == port else real_uid(sock)
+ok("tool's port: the far end belongs to another user: no answer", ask(door, ASK % own) == b"")
+ok("tool's port: the far end belongs to another user: it is sent nothing", heard(other) == b"")
 ws.peer_uid = real_uid
 
-
-def no_chrome(wait=25):
-    raise ws.NO_CHROME
-
-
-at(port)
-ws.chrome_up = no_chrome
-ok("tool: the browser cannot start: says why", ws.browser_for_tool(port) is ws.NO_CHROME)
-ws.chrome_up = lambda wait=25: True
-answer = json.loads(ws.mcp_refusal(b'{"id": 3, "method": "tools/call"}', ws.OTHER_PORT))
-ok("tool: a held call is answered as an error", answer["id"] == 3 and answer["result"]["isError"])
-ok("tool: a line without an id gets no answer", ws.mcp_refusal(b'{"method": "tools/call"}', ws.OTHER_PORT) == b"")
-
-
-def calls():
-    """What Claude sends. Another user takes the port over before the last call."""
-    yield b'{"id": 1, "method": "initialize"}\n'
-    yield b'{"id": 2, "method": "tools/call"}\n'
-    ws.peer_uid = foreign
-    yield b'{"id": 3, "method": "tools/call"}\n'
-
-
+# the tool is pointed at that port, and its calls open the browser
 (tmp / "tool.py").write_text(TOOL)
 os.environ["WS_CHROME_MCP"] = " ".join(shlex.quote(str(x)) for x in (sys.executable, tmp / "tool.py"))
-at(ours)
-out = io.BytesIO()
-stdin, stdout = sys.stdin, sys.stdout
-sys.stdin, sys.stdout = types.SimpleNamespace(buffer=calls()), types.SimpleNamespace(buffer=out, flush=lambda: None)
+ups = []
+ws.chrome_up = lambda wait=25: ups.append(1)  # no Chrome and no tmux here
+at(browser)
+read_end, write_end = os.pipe()
+sys.stdout.flush()
+saved = os.dup(1)
+os.dup2(write_end, 1)  # the tool writes to our output itself
+stdin, sys.stdin = sys.stdin, types.SimpleNamespace(buffer=[b'{"id": 1, "method": "tools/call"}\n'])
 try:
     rc = ws.run_mcp()
 finally:
-    sys.stdin, sys.stdout = stdin, stdout
-    ws.peer_uid = real_uid
-lines = out.getvalue().splitlines()
-passed = [x for x in lines if x.startswith(b"tool got ")]
-held_back = [json.loads(x) for x in lines if not x.startswith(b"tool got ")]
-ok("tool: calls reach it while our browser answers", rc == 0 and [b'"id": 1' in passed[0], b'"id": 2' in passed[1]] == [True, True])
-ok("tool: the call after that does not reach it", len(passed) == 2 and [x["id"] for x in held_back] == [3])
+    sys.stdin = stdin
+    os.dup2(saved, 1)
+    os.close(write_end)
+with os.fdopen(read_end, "rb") as f:
+    told = f.read()
+url = told.split(b"--browserUrl ")[1].split()[0]
+ok("tool: it is given a port that is not the browser's", rc == 0 and url.startswith(b"http://127.0.0.1:") and url != b"http://127.0.0.1:%d" % browser)
+ok("tool: its call opens the browser and reaches it", ups == [1] and b'"id": 1' in told)
+
+# the tool's port is no site to offer (the list of ports needs a real /proc)
+if os.path.isdir("/proc/self"):
+    LISTEN = "import socket,time;s=socket.socket();s.bind(('127.0.0.1',0));s.listen();print(s.getsockname()[1],flush=True);time.sleep(60)"
+    site_dir = ws.ROOT / "demo"  # a project's own programs are listed first, so the list's limit cannot hide them
+    site_dir.mkdir(parents=True)
+    kids = [subprocess.Popen([sys.executable, "-c", LISTEN] + extra, stdout=subprocess.PIPE, cwd=str(site_dir)) for extra in ([], ["_mcp"])]
+    try:
+        site, tool = (int(k.stdout.readline()) for k in kids)
+        shown = [x["port"] for x in ws.dev_ports()]
+        ok("ports: a site is listed, the tool's port is not", site in shown and tool not in shown)
+    finally:
+        for k in kids:
+            k.kill()
+            k.wait()
+            k.stdout.close()
 
 # a port file left over from a browser that is gone
-ws.win_map = lambda: {ws.PANEL: {"chrome": {}}}
-ws.chrome_forget_gone()
-ok("browser window there: the port file stays", ws.CHROME_AT.exists())
-ws.win_map = lambda: {}
+for name, said, stays in (("browser window there", (0, "%s\tchrome\n" % ws.PANEL), True),
+                          ("tmux did not answer", (124, "(timed out after 15s)"), True),
+                          ("tmux is not there", (127, "tmux: command not found"), True),
+                          ("no browser window", (0, ""), False),
+                          ("no tmux server", (1, "no server running on /tmp/tmux-0/default"), False),
+                          ("no tmux socket", (1, "error connecting to /tmp/tmux-0/default (No such file or directory)"), False)):
+    at(browser)
+    ws.tmux = lambda *args, said=said, **kw: said
+    ws.chrome_forget_gone()
+    ok("%s: the port file %s" % (name, "stays" if stays else "is removed"), ws.CHROME_AT.exists() == stays)
+at(browser)
 ws.PORT, ws.panel_ready, ws.watch_loop = 0, lambda: True, lambda: None
 http.server.ThreadingHTTPServer.serve_forever = lambda self: None
 with contextlib.redirect_stdout(io.StringIO()):

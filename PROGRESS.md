@@ -94,7 +94,7 @@ Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 de
 | T4.2 `npm run build` works on Windows | ⬜ [#9] | The three causes were found on Windows 11 with Node 24 and Python 3.12. The fix is not written yet |
 | T4.3 The page starts in the phone's language | ⬜ [#10] | |
 | T4.4 The tests run in the build check | ⬜ [#11] | |
-| T4.5 🔒 The panel checks who answers on the shared browser's port | ⬜ [#26] | Read from the code by two readers. Not tried on a running system |
+| T4.5 🔒 The panel checks who answers on the shared browser's port | ✅ 2026-12-28 [#26] | `checks/browser_port.py` in the build check, as a user who is not root and as root with a real second user. `test/browser1.py` and `test/mcp1.py` not run. Not tried with a real Chrome |
 | T4.6 The owner's Caddyfile is copied, never passed through a text | ✅ [#27] | `checks/caddyfile.py`: a Caddyfile in a temp folder, a `sudo` that warns on every call, a `caddy` that refuses, a write that fails halfway and a reload that fails, on GitHub's machines with Python 3.8 and 3.13, as root and as a normal user. Not tried with a real Caddy |
 | T4.7 Autostart never writes a cron table that it could not read | ✅ [#28] | `checks/autostart.py`: a stand-in `crontab` that warns, fails, hangs or refuses to write, on GitHub's machines with Python 3.8 and 3.13. Not tried with a real cron |
 | T4.8 "Download as zip" checks the size and the free room | ⬜ [#29] | Read from the code by three readers. Not tried on a running system |
@@ -164,6 +164,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
   `docs/specs/tasks-github.md`, [#35], T3.4.
 - 2026-12-28: The owner said yes to the design and it is built: the Tasks screen of a project shows its GitHub
   issues under their milestones, and a note can be made into an issue. Checked with a stand-in `gh` only.
+- 2026-12-28: [#26] is done: the panel talks to the shared browser's port only while its own user answers there, and Claude's
+  browser tool reaches it through a port that the panel's program holds.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2
