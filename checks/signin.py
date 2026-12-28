@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Sign-in: the way back in over SSH, what a signed-out device loses, and the warning about the password.
+"""Sign-in: the way back in over SSH, what a signed-out device loses, the warning about the password, and how long a
+device stays signed in.
 
 Safe anywhere: everything is in a temp folder, the panel's request handler runs inside this check on a free port of
 127.0.0.1, and the installed panel, tmux and Chrome are not touched. Run it as `python3 checks/signin.py`. It needs a
@@ -283,7 +284,7 @@ with meanwhile("passkey_ok", lambda: cli("web", "reset", answers=["third-passwor
     ok("passkey, meanwhile reset: no session", refused(request("POST", "/api/login", {"key": {"id": "k"}})))
 ws.passkey_ok = real_passkey
 proof = {"ended": door()["ended"], "key": "gone"}
-ok("passkey: no session for a key that is not in the file", ws.P.new_session(proof) == "" and not door().get("sessions"))
+ok("passkey: no session for a key that is not in the file", ws.P.new_session({}, proof) == "" and not door().get("sessions"))
 
 
 # ---- a request is done only if its session is still there once the body is in
@@ -518,6 +519,239 @@ login("wrong-password")
 with meanwhile("check_password", lambda: cli("web", "signout")):
     ok("refused sign-in: the failure count stays", refused(login("page-password")) and ws.P.fails.get("127.0.0.1", [0])[0] == 1)
 ok("sign-in: the failure count is cleared", login("page-password")[0] == 200 and "127.0.0.1" not in ws.P.fails)
+
+# ---- a signed-in device: its record, how long it lasts, and how many there may be
+DAY = 86400
+AGENTS = (("iPhone · Safari", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1"),
+          ("iPhone · Chrome", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 CriOS/120.0 Mobile/15E148 Safari/604.1"),
+          ("Android · Chrome", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"),
+          ("Windows · Edge", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36 Edg/120.0"),
+          ("Mac · Safari", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15"),
+          ("Linux · Firefox", "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0"),
+          ("", "<b>made-up</b>/1.0"))
+
+
+def signs_in(agent="", via="", **more):
+    """(the cookie, the whole Set-Cookie header)"""
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    c.request("POST", "/api/login", json.dumps(dict(more, password="other-password")), {"X-WS": "1", "User-Agent": agent, "X-Forwarded-For": via})
+    r = c.getresponse()
+    r.read()
+    c.close()
+    header = r.getheader("Set-Cookie") or ""
+    return header.split(";")[0], header
+
+
+def sid_of(cookie):
+    return ws.token_id(cookie.split("=", 1)[1])
+
+
+def record(cookie):
+    return door().get("devices", {}).get(sid_of(cookie), {})
+
+
+def expiry(cookie):
+    return door().get("sessions", {}).get(sid_of(cookie), 0)
+
+
+def edit(change):
+    c = door()
+    change(c)
+    ws.write_json(ws.PANEL_CFG, c)
+
+
+def aged(cookie, used_ago, at_ago=None, expires_in=None):
+    def change(c):
+        r = c.setdefault("devices", {})[sid_of(cookie)]
+        r["used"] = time.time() - used_ago
+        if at_ago is not None:
+            r["at"] = time.time() - at_ago
+        if expires_in is not None:
+            c["sessions"][sid_of(cookie)] = time.time() + expires_in
+    edit(change)
+
+
+def writes(during):
+    """How many times panel.json was replaced."""
+    real, count = os.replace, []
+
+    def replace(a, b):
+        if str(b) == str(ws.PANEL_CFG):
+            count.append(1)
+            time.sleep(0.2)  # so that a second writer would overlap
+        real(a, b)
+
+    os.replace = replace
+    try:
+        during()
+    finally:
+        os.replace = real
+    return len(count)
+
+
+set_door()
+ws.set_password("other-password")
+names = []
+for name, agent in AGENTS:
+    names.append(record(signs_in(agent)[0]).get("name"))
+ok("record: a name for each browser out of fixed words, and none for a made-up one", names == [name for name, _ in AGENTS])
+kept = ws.PANEL_CFG.read_text(encoding="utf-8")
+ok("record: the header itself is not stored", '"devices"' in kept and "Mozilla" not in kept and "made-up" not in kept)
+ws.sign_out_all()
+phone, header = signs_in(AGENTS[0][1], app=True)
+r = record(phone)
+ok("record: the cookie lasts 90 days", "Max-Age=%d;" % (90 * DAY) in header)
+ok("record: the session is a number, 30 days ahead", bool(r) and isinstance(expiry(phone), float) and abs(expiry(phone) - time.time() - 30 * DAY) < 60)
+ok("record: one device, with what is known about it", len(door().get("devices", {})) == 1 and sorted(r) == ["app", "at", "how", "ip", "name", "used"]
+   and r["app"] is True and r["how"] == "pw" and r["ip"] == "127.0.0.1" and r["at"] == r["used"] and abs(r["at"] - time.time()) < 60)
+ok("record: from a browser when the page does not say", record(signs_in(app="yes")[0]).get("app") is False)
+edit(lambda c: c.update(totp={"secret": "A" * 32, "last": 0, "codes": [ws.token_id("eeee-ffff")]}))
+ok("record: signed in with the password and a code", record(signs_in(code="eeee-ffff")[0]).get("how") == "code")
+edit(lambda c: c.pop("totp"))
+edit(lambda c: c.update(keys=PASSKEY))
+ws.passkey_ok = lambda host, d: "k"
+ok("record: signed in with a key", record(request("POST", "/api/login", {"key": {"id": "k"}})[2]).get("how") == "key")
+ws.passkey_ok = real_passkey
+
+real_fsync, synced = os.fsync, []
+os.fsync = lambda fd: synced.append(fd) or real_fsync(fd)
+ws.sign_out_all()
+os.fsync = real_fsync
+ok("writing: panel.json is on the disk before it replaces the old one", len(synced) == 1)
+
+# renewal
+cookie = signs_in()[0]
+aged(cookie, 2 * 3600, expires_in=10 * DAY)
+ok("renewal: one request moves the last use and the expiry", alive(cookie) == 200 and abs(record(cookie).get("used", 0) - time.time()) < 60
+   and abs(expiry(cookie) - time.time() - 30 * DAY) < 60)
+before = ws.PANEL_CFG.stat().st_mtime_ns, expiry(cookie)
+ok("renewal: twenty more requests do not write", all(alive(cookie) == 200 for _ in range(20))
+   and (ws.PANEL_CFG.stat().st_mtime_ns, expiry(cookie)) == before and record(cookie).get("used", 0) > time.time() - 60)
+
+
+def twice():
+    both = [threading.Thread(target=alive, args=(cookie,)) for _ in range(2)]
+    for t in both:
+        t.start()
+    for t in both:
+        t.join()
+
+
+aged(cookie, 2 * 3600)
+ok("renewal: two requests at once write once", writes(twice) == 1)
+
+HOLD = "import runpy, sys, time\nws = runpy.run_path(sys.argv[1])\nwith ws['locked']('panel'):\n    print('held', flush=True)\n    time.sleep(5)\n"
+aged(cookie, 2 * 3600, expires_in=10 * DAY)
+other = subprocess.Popen([sys.executable, "-c", HOLD, str(SRC)], stdout=subprocess.PIPE, universal_newlines=True)
+other.stdout.readline()
+start, before = time.time(), expiry(cookie)
+status = alive(cookie)
+waited = time.time() - start
+held_off = status == 200 and waited < 1 and expiry(cookie) == before
+other.wait(30)
+ok("renewal: a request does not wait for the lock, and a later one renews", held_off and alive(cookie) == 200 and expiry(cookie) > before + DAY)
+
+# a session that is ended after the request was let in, and before the lock is taken
+def ended_meanwhile(end):
+    """Is it still ended after the renewal that was on its way?"""
+    cookie = signs_in()[0]
+    aged(cookie, 2 * 3600)
+    real = ws.P.touch
+
+    def touch(sid, ip):
+        end()
+        real(sid, ip)
+
+    ws.P.touch = touch
+    status = alive(cookie)
+    del ws.P.touch
+    return status == 200 and not door().get("sessions")
+
+
+ok("renewal: does not bring back a session that ws web signout ended meanwhile",
+   ended_meanwhile(lambda: cli("web", "signout")) and not door().get("devices"))
+ok("renewal: nor one that version 2.0 ended, which leaves the record", ended_meanwhile(lambda: edit(lambda c: c.update(sessions={}))))
+
+# the address
+odd = record(signs_in(via="bad \x1b[31m\ttext")[0])
+ok("address: text that is not an address is not stored", odd.get("ip") == "")
+ok("address: an IPv6 visitor is stored as its network", record(signs_in(via="2001:db8:85a3:8d3::1")[0]).get("ip") == "2001:db8:85a3:8d3")
+cookie = signs_in()[0]
+aged(cookie, 2 * 3600)
+ws.P.touch(sid_of(cookie), "fe80::1%\x00text")
+ok("address: a renewal keeps the same rule", record(cookie).get("ip") == "" and record(cookie)["used"] > time.time() - 60)
+
+# a write that fails
+before, real_fsync = ws.PANEL_CFG.read_bytes(), os.fsync
+
+
+def full(fd):
+    raise OSError(28, "No space left on device")
+
+
+os.fsync = full
+failure = None
+try:
+    ws.save_panel({"sessions": {}})
+except OSError as e:
+    failure = e
+os.fsync = real_fsync
+ok("writing: a failed write leaves the file as it was and no .tmp beside it",
+   failure is not None and ws.PANEL_CFG.read_bytes() == before and not list(ws.WS_HOME.glob("*.tmp")))
+ws.sign_out_all()
+cookie = signs_in()[0]
+
+# the hard limit
+aged(cookie, 2 * 3600, at_ago=89 * DAY, expires_in=DAY / 2)
+stopped = alive(cookie) == 200 and expiry(cookie) == record(cookie).get("at", 0) + 90 * DAY
+aged(cookie, 2 * 3600, expires_in=-1)
+before = ws.PANEL_CFG.read_bytes()
+ok("hard limit: the expiry stops at 90 days from the sign-in, and past it the answer is 401 with nothing renewed",
+   stopped and alive(cookie) == 401 and ws.PANEL_CFG.read_bytes() == before)
+other_one = signs_in()[0]
+ok("cleaning: a sign-in drops what ran out", sid_of(cookie) not in door()["sessions"] and list(door().get("devices", {})) == [sid_of(other_one)])
+edit(lambda c: c.update(sessions={}))  # what a password change by version 2.0 leaves
+cookie = signs_in()[0]
+ok("cleaning: a sign-in drops records without a session", list(door().get("devices", {})) == [sid_of(cookie)])
+had = bool(record(cookie))
+request("POST", "/api/logout", {}, cookie=cookie)
+ok("cleaning: Sign out takes the record too", had and not door().get("sessions") and not door().get("devices"))
+
+
+# the limit of devices
+def signed():
+    return ws.P.new_session({"name": "", "app": False, "how": "pw", "ip": "192.0.2.1"}, ws.door_mark())
+
+
+ws.sign_out_all()
+many = ["ws_s=" + signed() for _ in range(20)]
+for i, one in enumerate(many):
+    aged(one, (30 - i) * 60)
+aged(many[0], 60)  # the oldest sign-in, used just now
+aged(many[5], 3600)  # used longest ago
+many.append("ws_s=" + signed())
+left = [m for m in many if expiry(m)]
+ok("limit: 21 sign-ins leave 20 sessions and 20 records, without the one used longest ago",
+   len(door()["sessions"]) == 20 and len(door().get("devices", {})) == 20 and left == many[:5] + many[6:])
+
+ws.sign_out_all()
+many = ["ws_s=" + signed() for _ in range(20)]
+for one in many:
+    aged(one, -3600)  # used "later" than now: the clock went back since
+newest = "ws_s=" + signed()
+ok("limit: the session just made stays, though the clock went back", len(door()["sessions"]) == 20 and alive(newest) == 200)
+
+# a session that version 2.0 made has no record
+ws.sign_out_all()
+edit(lambda c: c.update(sessions={ws.token_id("from-before"): time.time() + 3 * DAY}))
+before = ws.PANEL_CFG.read_bytes()
+untouched = alive("ws_s=from-before") == 200 and ws.PANEL_CFG.read_bytes() == before
+another = "ws_s=" + signed()
+ok("old session: works, is not renewed, and stays when another device signs in",
+   untouched and alive("ws_s=from-before") == 200 and list(door().get("devices", {})) == [sid_of(another)])
+request("POST", "/api/logout", {}, cookie="ws_s=from-before")
+ok("old session: can be ended, and the other device keeps its record",
+   alive("ws_s=from-before") == 401 and list(door().get("devices", {})) == [sid_of(another)])
 
 srv.shutdown()
 with contextlib.suppress(OSError):

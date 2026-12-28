@@ -28,6 +28,7 @@ import base64
 import concurrent.futures
 import contextlib
 import datetime
+import errno
 import fcntl
 import fnmatch
 import getpass
@@ -211,16 +212,29 @@ def read_json(path, default):
         return default
 
 
-def write_private(path, text, mode=0o600):
+def write_private(path, text, mode=0o600, sync=False):
     tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    with os.fdopen(fd, "wb") as f:
-        f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
-    os.replace(tmp, str(path))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
+            if sync:
+                f.flush()
+                os.fsync(f.fileno())
+        os.replace(tmp, str(path))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
-def write_json(path, data):
-    write_private(path, json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False))
+def write_json(path, data, sync=False):
+    write_private(path, json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False), sync=sync)
+
+
+def save_panel(c):
+    """panel.json holds the password, the address and the port: torn by a power cut, it would be read as empty."""
+    write_json(PANEL_CFG, c, sync=True)
 
 
 def home_dir():
@@ -2816,11 +2830,34 @@ def port_busy(n):
         return t.connect_ex(("127.0.0.1", n)) == 0
 
 
+def chrome_dial(port, timeout=2):
+    """A connection to the browser's port, handed out only when a program of ours holds the other end. Nothing is sent before that."""
+    s = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+    end = time.monotonic() + timeout
+    who = peer_uid(s)
+    while who is None and time.monotonic() < end:  # the list names no owner until the other side has accepted
+        time.sleep(0.02)
+        who = peer_uid(s)
+    if who == os.getuid():
+        return s
+    s.close()
+    raise OSError("no program of ours answers on port %d" % port)
+
+
 def chrome_json(path, timeout=2):
-    if not chrome_port():
+    port = chrome_port()
+    if not port:
         raise OSError("not started")
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open("http://127.0.0.1:%d%s" % (chrome_port(), path), timeout=timeout) as r:
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        c.sock = chrome_dial(port, timeout)
+        c.request("GET", path)
+        r = c.getresponse()
+        if r.status != 200:
+            raise OSError("the browser said %d" % r.status)
         return json.loads(r.read())
+    finally:
+        c.close()
 
 
 def chrome_on():
@@ -2875,8 +2912,8 @@ def chrome_plan():
     return [sys.executable or "python3", str(SELF), "_relay", str(port), "/bin/sh", "-c", CHROME_RUN, "sh", display] + args + shlex.split(os.environ.get("WS_CHROME_ARGS") or "")
 
 
-def same_user(sock):
-    """Is the program at the other end of a local connection one of ours? Linux keeps the owner of every connection in a list."""
+def peer_uid(sock):
+    """The user of the program at the other end of a local connection, or None while there is none to name. Linux keeps a list."""
     try:
         far, near = "%04X" % sock.getpeername()[1], "%04X" % sock.getsockname()[1]
         for f, ip in (("/proc/net/tcp", "0100007F"), ("/proc/net/tcp6", "0000000000000000FFFF00000100007F")):
@@ -2885,10 +2922,15 @@ def same_user(sock):
                     for l in h:
                         b = l.split()
                         if b[1:3] == ["%s:%s" % (ip, far), "%s:%s" % (ip, near)]:
-                            return int(b[7]) == os.getuid() and b[9] != "0"  # no inode: the program has gone, and the owner in the list means nothing
+                            return int(b[7]) if b[9] != "0" else None  # no inode: no program holds it, and the owner in the list means nothing
     except (OSError, ValueError, IndexError):
         pass
-    return False
+    return None
+
+
+def same_user(sock):
+    """Is the program at the other end of a local connection one of ours?"""
+    return peer_uid(sock) == os.getuid()
 
 
 def upgrade(h):
@@ -3082,6 +3124,21 @@ def chrome_rank():
                         f.write("600")
 
 
+def chrome_gone():
+    """True only when tmux itself answered that there is no browser window. A tmux that failed says nothing."""
+    rc, out = tmux("list-windows", "-a", "-F", "#{session_name}\t#{window_name}")
+    if rc == 0:
+        return "%s\tchrome" % PANEL not in out.splitlines()
+    return "no server running" in out or "error connecting to" in out and "No such file" in out
+
+
+def chrome_forget_gone():
+    """A port file without a browser window is a leftover: its number says nothing about who answers there."""
+    if chrome_gone():
+        with contextlib.suppress(OSError):
+            CHROME_AT.unlink()
+
+
 def chrome_up(wait=25):
     """Make sure the browser runs. Returns True once it answers."""
     if chrome_on():
@@ -3090,9 +3147,7 @@ def chrome_up(wait=25):
         raise NO_CHROME
     need_room(700)
     CHROME_USED.touch()
-    if "chrome" not in win_map().get(PANEL, {}):
-        with contextlib.suppress(OSError):
-            CHROME_AT.unlink()
+    chrome_forget_gone()
     ensure_window(PANEL, "chrome", HOME, pane_argv("chrome"))
     end = time.time() + wait
     while time.time() < end:
@@ -3186,7 +3241,7 @@ class Cdp:
     def __init__(self, on):
         path = urllib.parse.urlsplit(chrome_json("/json/version")["webSocketDebuggerUrl"]).path
         port = chrome_port()
-        s = socket.create_connection(("127.0.0.1", port), timeout=8)
+        s = chrome_dial(port, 8)
         s.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
                    "Sec-WebSocket-Version: 13\r\n\r\n" % (path, port, base64.b64encode(os.urandom(16)).decode())).encode())
         f = s.makefile("rb")
@@ -3256,6 +3311,13 @@ IS_FIELD = ("(()=>{let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowR
             "e.tagName==='TEXTAREA'||e.tagName==='INPUT'&&!/^(button|submit|checkbox|radio|range|color|file|image|reset)$/.test(e.type))})()")
 
 
+def is_mcp(pid):
+    """Is it `ws _mcp`, whose port belongs to Claude's browser tool and is no site to open?"""
+    with contextlib.suppress(OSError), open("/proc/%s/cmdline" % pid, "rb") as f:
+        return b"\0_mcp\0" in f.read()
+    return False
+
+
 def dev_ports():
     """Programs of yours that listen on this server: [{"port", "what"}], for opening localhost sites."""
     mine, res = {}, []
@@ -3276,7 +3338,7 @@ def dev_ports():
             for fd in os.listdir("/proc/%s/fd" % d):
                 t = os.readlink("/proc/%s/fd/%s" % (d, fd))
                 port = mine.pop(t[8:-1], 0) if t.startswith("socket:[") else 0
-                if port and port not in (PORT, chrome_port()):
+                if port and port not in (PORT, chrome_port()) and not is_mcp(d):
                     cwd = os.path.realpath(os.readlink("/proc/%s/cwd" % d))
                     name = next((n for r, n in roots.items() if cwd == r or cwd.startswith(r + "/")), "")
                     with open("/proc/%s/comm" % d) as h:
@@ -3605,20 +3667,76 @@ def chrome_shot(project):
     return {"path": str(f.resolve()), "url": t["url"]}
 
 
+def read_head(c):
+    """The first request of a connection, up to the end of its headers."""
+    head = b""
+    while b"\r\n\r\n" not in head and len(head) < 65536:
+        more = c.recv(4096)
+        if not more:
+            break
+        head += more
+    return head
+
+
+def pipe_on(a, b):
+    """Bytes from one to the other until either side ends, and then both are done."""
+    with contextlib.suppress(OSError):
+        for data in iter(lambda: a.recv(65536), b""):
+            b.sendall(data)
+    for s in (a, b):
+        with contextlib.suppress(OSError):
+            s.shutdown(socket.SHUT_RDWR)
+
+
+def renamed(reply, real, own):
+    """The browser's answer with the addresses in it pointing back at the tool's own port."""
+    head, _, body = reply.partition(b"\r\n\r\n")
+    if not head:
+        return b""
+    body = body.replace(b"127.0.0.1:%d" % real, b"127.0.0.1:%d" % own)
+    head = re.sub(br"(?i)Content-Length: *\d+", b"Content-Length: %d" % len(body), head)
+    return head + b"\r\nConnection: close\r\n\r\n" + body
+
+
+class ToolDoor(http.server.BaseHTTPRequestHandler):
+    """The port that Claude's browser tool is given. It stays ours for as long as the tool runs, lets in our own user only,
+    and passes each connection on to the browser through chrome_dial. A Host that is not this port is left as it came,
+    so the relay still refuses it."""
+
+    def handle(self):
+        if same_user(self.connection):
+            with contextlib.suppress(OSError):
+                self.pass_on(self.connection, self.server.server_port)
+
+    def pass_on(self, c, own):
+        real = chrome_port()
+        with chrome_dial(real) as b:
+            b.settimeout(None)
+            head = read_head(c).replace(b"127.0.0.1:%d" % own, b"127.0.0.1:%d" % real)
+            if b"\r\n\r\n" not in head:  # nothing whole was asked
+                return
+            if b"\r\nupgrade: websocket" in head.lower():
+                b.sendall(head)
+                back = threading.Thread(target=pipe_on, args=(b, c), daemon=True)
+                back.start()
+                pipe_on(c, b)
+                back.join()
+            else:  # one question to a connection, so that each answer is read whole
+                b.sendall(head.replace(b"\r\n", b"\r\nConnection: close\r\n", 1))
+                c.sendall(renamed(b"".join(iter(lambda: b.recv(65536), b"")), real, own))
+
+
 def run_mcp():
     """Claude's own way into the shared browser: Google's chrome-devtools-mcp, with the browser started when it is first used."""
     argv = shlex.split(os.environ.get("WS_CHROME_MCP") or "npx -y chrome-devtools-mcp@1")
-    port = chrome_port() if chrome_on() else 0
-    if not port:  # the tool server wants to know the port from the start: settle on one now, and open Chrome there later
-        port = as_int(os.environ.get("WS_CHROME_PORT"), 9333)
-        while port_busy(port):
-            port += 1
-    p = subprocess.Popen(argv + ["--browserUrl", "http://127.0.0.1:%d" % port, "--no-usage-statistics", "--no-performance-crux"], stdin=subprocess.PIPE)
+    door = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ToolDoor)
+    door.daemon_threads = True
+    threading.Thread(target=door.serve_forever, daemon=True).start()
+    p = subprocess.Popen(argv + ["--browserUrl", "http://127.0.0.1:%d" % door.server_port, "--no-usage-statistics", "--no-performance-crux"], stdin=subprocess.PIPE)
     try:
         for line in sys.stdin.buffer:
             if b'"tools/call"' in line:
                 with contextlib.suppress(Err, OSError):
-                    os.environ["WS_CHROME_PORT"] = str(port)
                     chrome_up()
                     CHROME_USED.touch()
             p.stdin.write(line)
@@ -3632,6 +3750,10 @@ def run_mcp():
 # ------------------------------------------------------------------- files
 
 MAX_TEXT = 3 * 2 ** 20
+MAX_ZIP = 2 ** 30  # what one "Download as zip" may hold, before it is compressed
+ZIP_MARGIN = 2 ** 29  # room that a zip leaves free in the temp folder
+ZIP_PREFIX = "ws-zip-"
+NO_ROOM = (errno.ENOSPC, errno.EDQUOT)
 TRASH = WS_HOME / "trash"
 SKIP_DIRS = {"node_modules", ".git", ".ws-uploads", "vendor", ".next", ".nuxt", "dist", "build", "__pycache__", ".venv", "venv", ".cache", "target"}
 
@@ -3751,6 +3873,67 @@ def fs_read(path, v=""):
         return dict(res, bin=True)
 
 
+def keep_owner(path, st):
+    """Give `path` the owner and group of `st`. False when the panel may not."""
+    now = os.stat(path)
+    if (now.st_uid, now.st_gid) == (st.st_uid, st.st_gid):
+        return True
+    try:
+        os.chown(path, st.st_uid, st.st_gid)
+    except OSError:
+        return False
+    return True
+
+
+def write_new(p, raw, st):
+    """A new file next to the old one, then in its place. Nothing of it stays behind when that fails."""
+    tmp = p.with_name(".%s.%s.tmp" % (p.name[:80], secrets.token_hex(3)))
+    try:
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if st else 0o644)
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+        if st:
+            if not keep_owner(str(tmp), st):
+                raise PermissionError
+            os.chmod(str(tmp), st.st_mode & 0o7777)  # after the owner: a change of owner clears set-id bits
+        os.replace(str(tmp), str(p))
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(str(tmp))
+
+
+def reserve(fd, size):
+    """Take the room for a longer text before a byte of the old one changes."""
+    if hasattr(os, "posix_fallocate"):
+        try:
+            os.posix_fallocate(fd, 0, size)
+        except OSError as e:
+            if e.errno in NO_ROOM:  # anything else: this filesystem cannot reserve
+                raise
+
+
+def write_over(p, raw, st):
+    """Write into the file itself, which stays whose it was."""
+    try:
+        f = open(str(p), "r+b", buffering=0)
+    except PermissionError:
+        if st.st_uid == os.geteuid():
+            raise
+        raise Err("This file belongs to another user, so it cannot be saved from here", "هالملف لمستخدم ثاني، عشان هيك ما بنقدر نحفظه من هون")
+    with f:
+        done = 0
+        try:
+            if len(raw) > st.st_size:
+                reserve(f.fileno(), len(raw))
+            while done < len(raw):
+                done += f.write(raw[done:])
+            f.truncate()
+        except OSError:
+            if not done:  # nothing of the old text is gone yet: give it its length back
+                f.truncate(st.st_size)
+            raise
+
+
 def fs_write(path, text, v):
     """Save a text file. `v` is the version the editor read; "" saves over whatever is there."""
     p = Path(os.path.realpath(str(fs_path(path))))
@@ -3768,20 +3951,12 @@ def fs_write(path, text, v):
                 head = f.read(65536)
             if head.count(b"\r\n") > head.count(b"\n") / 2:  # keep the file's own line ends
                 raw = raw.replace(b"\n", b"\r\n")
-        tmp = p.with_name(".%s.%s.tmp" % (p.name[:80], secrets.token_hex(3)))
         try:
-            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, st.st_mode & 0o777 if st else 0o644)
-            with os.fdopen(fd, "wb") as f:
-                f.write(raw)
-            if st:
-                os.chmod(str(tmp), st.st_mode & 0o7777)
-            os.replace(str(tmp), str(p))
-        except PermissionError:  # the folder is read-only but the file is not
-            with contextlib.suppress(OSError):
-                os.unlink(str(tmp))
-            with open(str(p), "r+b") as f:
-                f.write(raw)
-                f.truncate()
+            write_new(p, raw, st)
+        except PermissionError:  # the folder is read-only, or a new file cannot have the old one's owner: write in place
+            if not st:
+                raise
+            write_over(p, raw, st)
         return {"v": fs_ver(os.stat(str(p)))}
     except OSError as e:
         fs_fail(e)
@@ -3934,15 +4109,82 @@ def fs_grep(path, q):
     return {"hits": hits[:200]}
 
 
-def fs_zip(p, out):
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as z:
-        for d, dirs, files in os.walk(str(p)):
-            dirs[:] = [x for x in dirs if x not in ("node_modules", ".git")]
-            for f in files:
-                full = os.path.join(d, f)
-                if os.path.isfile(full) and not os.path.islink(full):
-                    with contextlib.suppress(OSError, ValueError):
-                        z.write(full, os.path.join(p.name, os.path.relpath(full, str(p))))
+def zip_plan(p):
+    """The files that go into a zip of this folder, as (path, name inside), and their size together."""
+    temp, files, total = os.path.realpath(tempfile.gettempdir()), [], 0
+    for d, dirs, names in os.walk(str(p)):
+        dirs[:] = [x for x in dirs if x not in ("node_modules", ".git")]
+        if os.path.realpath(d) == temp:  # an archive that is being made must not go into one
+            names = [x for x in names if not x.startswith(ZIP_PREFIX)]
+        for f in names:
+            full = os.path.join(d, f)
+            with contextlib.suppress(OSError):
+                st = os.lstat(full)
+                if stat.S_ISREG(st.st_mode):
+                    files.append((full, os.path.join(p.name, os.path.relpath(full, str(p))), st.st_size))
+                    total += st.st_size
+    return files, total
+
+
+def zip_fits(total):
+    """Refuse before anything is written: the temp folder shares its room with what is live on this server."""
+    mb = (total + (1 << 20) - 1) >> 20
+    if total > MAX_ZIP:
+        raise Err("This folder is %d MB, and a zip download stops at %d MB. Download the folders inside it one by one." % (mb, MAX_ZIP >> 20),
+                  "حجم هالمجلد %d ميجا، والتنزيل المضغوط آخره %d ميجا. نزّل المجلدات اللي جواه واحد واحد." % (mb, MAX_ZIP >> 20))
+    disk = shutil.disk_usage(tempfile.gettempdir())
+    room = max(0, disk.free - min(ZIP_MARGIN, disk.total // 4))  # a small temp folder keeps a quarter free
+    if total > room:
+        raise Err("This folder is %d MB, and the temp folder has room for only %d MB." % (mb, room >> 20),
+                  "حجم هالمجلد %d ميجا، ومجلد الملفات المؤقتة ما بوسع غير %d ميجا." % (mb, room >> 20))
+
+
+def zip_add(z, full, name, size):
+    """One file, no further than the size it had when the sizes were added up."""
+    info = zipfile.ZipInfo.from_file(full, name)
+    info.compress_type, info._compresslevel = z.compression, z.compresslevel  # as z.write sets them
+    with open(full, "rb") as src, z.open(info, "w") as dst:
+        while size > 0:
+            chunk = src.read(min(size, 1 << 18))
+            if not chunk:
+                break
+            dst.write(chunk)
+            size -= len(chunk)
+
+
+def fs_zip(files, out):
+    failed = False  # a flag, not the error: a kept error would keep the half-written archive open
+    try:
+        # our own file object: it is closed even when the zip cannot be
+        with open(out, "wb") as f, zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as z:
+            for item in files:
+                try:
+                    zip_add(z, *item)
+                except ValueError:  # a date that a zip cannot hold
+                    pass
+                except OSError as e:  # a file that cannot be read is left out
+                    if e.errno in NO_ROOM:
+                        failed = True
+                        break
+    except (OSError, ValueError):  # closing a zip that could not be written raises either
+        failed = True
+    if failed:
+        raise Err("Could not write the zip file. The temp folder may be full.", "ما قدرت أكتب الملف المضغوط. يمكن مجلد الملفات المؤقتة مليان.")
+
+
+def fs_pack(p):
+    """A zip of the folder in the temp folder. One at a time, so that each sees the room the last one left."""
+    with locked("zip"):
+        files, total = zip_plan(p)
+        zip_fits(total)
+        fd, tmp = tempfile.mkstemp(prefix=ZIP_PREFIX, suffix=".zip")
+        os.close(fd)
+        try:
+            fs_zip(files, tmp)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+    return tmp
 
 
 # ------------------------------------------------------------------ memory
@@ -4593,7 +4835,7 @@ def cmd_domain(name):
             with locked("panel"):
                 c = read_json(PANEL_CFG, {})
                 c["also"] = also
-                write_json(PANEL_CFG, c)
+                save_panel(c)
             restart_panel()
         input("Press Enter when it is there. ")
     print("\nWaiting for the certificate ...", flush=True)
@@ -4612,7 +4854,7 @@ def cmd_domain(name):
     with locked("panel"):
         c = read_json(PANEL_CFG, {})
         c["url"] = "https://" + name
-        write_json(PANEL_CFG, c)
+        save_panel(c)
     if why:
         raise Err("https://%s does not answer yet: %s\nCheck that your hosting company's firewall lets ports 80 and 443 in, then run this again." % (name, why))
     print("\nYour panel is ready. Open this on your phone:\n\n    https://%s\n" % name)
@@ -4636,7 +4878,7 @@ def domain_off():
         c = read_json(PANEL_CFG, {})
         name = (c.pop("url", None) or "").replace("https://", "")
         also = c.pop("also", None)
-        write_json(PANEL_CFG, c)
+        save_panel(c)
     if name and ACME in root_out(["cat", "/etc/letsencrypt/renewal/%s.conf" % name])[1]:  # the certificate that was made for the panel
         root_out(["certbot", "delete", "--non-interactive", "--cert-name", name])
     if os.path.isdir(ACME):
@@ -4666,7 +4908,10 @@ STATIC = dict({"/" + n: n for n in FILES[1:]}, **{"/": "index.html"})
 MAX_JSON = 4 * 2 ** 20
 MAX_UPLOAD = 40 * 2 ** 20
 MAX_FILE = 4 * 2 ** 30
-SESSION_DAYS = 30
+SESSION_DAYS = 30  # without use
+SESSION_MAX_DAYS = 90  # from the sign-in, never extended
+USED_EVERY = 3600  # seconds between two writes of a device's last use
+MAX_DEVICES = 20
 SESSION_CHECK = 10  # seconds between two looks at the session of an open Browser screen
 
 
@@ -4751,7 +4996,7 @@ def set_password(password, reset=False, proof=None):
         if reset:
             c.pop("totp", None)
             c.pop("keys", None)
-        write_json(PANEL_CFG, c)
+        save_panel(c)
 
 
 def sign_out_all():
@@ -4759,7 +5004,7 @@ def sign_out_all():
     with locked("panel"):
         c = door_file()
         end_all(c)
-        write_json(PANEL_CFG, c)
+        save_panel(c)
 
 
 def check_password(password):
@@ -4801,6 +5046,61 @@ def token_id(token):
 
 def session_live(sid):
     return read_json(PANEL_CFG, {}).get("sessions", {}).get(sid, 0) > time.time()
+
+
+# `sessions` holds a number for each token's hash, the expiry, which is all that version 2.0 understands. What else is
+# known about a signed-in device is under `devices`, by the same hash.
+
+DEVICE_NAMES = (("iPhone", ("iPhone",)), ("iPad", ("iPad",)), ("Android", ("Android",)), ("Windows", ("Windows",)),
+                ("Mac", ("Macintosh", "Mac OS X")), ("Linux", ("Linux", "X11")))
+BROWSER_NAMES = (("Edge", ("Edg",)), ("Firefox", ("Firefox", "FxiOS")), ("Chrome", ("Chrome", "CriOS")), ("Safari", ("Safari",)))
+
+
+def device_name(ua):
+    """A label like "iPhone · Safari", out of fixed words only: the visitor chooses the header."""
+    found = (next((name for name, signs in names if any(x in ua for x in signs)), "") for names in (DEVICE_NAMES, BROWSER_NAMES))
+    return " · ".join(x for x in found if x)
+
+
+def as_address(ip):
+    """`ip` when it is an address, else "". An IPv6 visitor comes as the first four groups, its network."""
+    for whole in (ip, ip + "::"):
+        with contextlib.suppress(ValueError):
+            if "%" not in whole:  # a zone may hold any text
+                ipaddress.ip_address(whole)
+                return ip
+    return ""
+
+
+def tidy_sessions(c, now):
+    """Drop sessions that ran out, and records without a session."""
+    c["sessions"] = {k: v for k, v in c.get("sessions", {}).items() if v > now}
+    c["devices"] = {k: v for k, v in c.get("devices", {}).items() if k in c["sessions"]}
+
+
+def last_use(c, sid):
+    """A session without a record counts from its sign-in."""
+    record = c["devices"].get(sid)
+    return record["used"] if record else c["sessions"][sid] - SESSION_DAYS * 86400
+
+
+def cap_sessions(c, new):
+    """Keep MAX_DEVICES: the session just made, whatever the clock says, and of the others those used last."""
+    for sid in sorted((k for k in c["sessions"] if k != new), key=lambda k: last_use(c, k))[:1 - MAX_DEVICES]:
+        del c["sessions"][sid]
+        c["devices"].pop(sid, None)
+
+
+def renew_session(sid, ip):
+    """Only under the lock of panel.json. It looks again: another request may have renewed or ended the session."""
+    c, now = read_json(PANEL_CFG, {}), time.time()
+    record = c.get("devices", {}).get(sid)
+    if not record or c.get("sessions", {}).get(sid, 0) <= now or now - record["used"] <= USED_EVERY:
+        return
+    record.update(used=now, ip=as_address(ip))
+    c["sessions"][sid] = min(now + SESSION_DAYS * 86400, record["at"] + SESSION_MAX_DAYS * 86400)
+    tidy_sessions(c, now)
+    save_panel(c)
 
 
 def b64u(b):
@@ -4944,7 +5244,7 @@ def passkey_start(host):
         c = read_json(PANEL_CFG, {})
         if not c.get("user"):
             c["user"] = b64u(secrets.token_bytes(16))
-            write_json(PANEL_CFG, c)
+            save_panel(c)
     return {"challenge": CHALLENGES.new("webauthn.create"), "rp": key_name(host), "user": c["user"], "name": getpass.getuser(),
             "have": [k["id"] for k in c.get("keys", []) if k.get("rp") == key_name(host)]}
 
@@ -4962,7 +5262,7 @@ def passkey_add(host, d, proof):
         keys = [k for k in c.get("keys", []) if k["id"] != kid][-19:]
         keys.append({"id": kid, "name": " ".join(str(d.get("name") or "").split())[:40] or "?", "pub": b64u(pub), "rp": key_name(host), "at": int(time.time())})
         c["keys"] = keys
-        write_json(PANEL_CFG, c)
+        save_panel(c)
 
 
 def passkey_ok(host, d):
@@ -5007,7 +5307,7 @@ def totp_on(secret, code, proof):
         c = read_json(PANEL_CFG, {})
         must_hold(c, proof)
         c["totp"] = {"secret": secret, "last": step, "codes": [token_id(x) for x in codes]}
-        write_json(PANEL_CFG, c)
+        save_panel(c)
     return codes
 
 
@@ -5025,7 +5325,7 @@ def second_ok(code):
             t["codes"].remove(spare)
         else:
             return False
-        write_json(PANEL_CFG, c)
+        save_panel(c)
         return True
 
 
@@ -5065,18 +5365,29 @@ class PanelState:
         self.also = ""
         self.panes = {}
 
-    def new_session(self, proof):
-        """A token for a new session, or "" when what was checked is no longer in the file."""
+    def new_session(self, device, proof):
+        """A token for a new session, or "" when what was checked is no longer in the file. `device` is the record
+        without its times."""
         token, now = secrets.token_urlsafe(32), time.time()
+        sid = token_id(token)
         with locked("panel"):
             c = read_json(PANEL_CFG, {})
             if not still_holds(c, proof):
                 return ""
-            live = {k: v for k, v in c.get("sessions", {}).items() if v > now}
-            live[token_id(token)] = now + SESSION_DAYS * 86400
-            c["sessions"] = live
-            write_json(PANEL_CFG, c)
+            c.setdefault("sessions", {})[sid] = now + SESSION_DAYS * 86400
+            c.setdefault("devices", {})[sid] = dict(device, at=now, used=now)
+            tidy_sessions(c, now)
+            cap_sessions(c, sid)
+            save_panel(c)
         return token
+
+    def touch(self, sid, ip):
+        """Renew a session that is in use. It never fails a request and never makes one wait: while the lock is
+        taken, a later request tries again."""
+        with contextlib.suppress(OSError):
+            with locked("panel", wait=False) as got:
+                if got:
+                    renew_session(sid, ip)
 
     def follow_password(self):
         """Waits and counts end with the password they were counted against, which another process may have changed."""
@@ -5112,13 +5423,14 @@ class PanelState:
             c = read_json(PANEL_CFG, {})
             seen = dict(c.get("seen", {}), **{ip: int(time.time())})
             c["seen"] = dict(sorted(seen.items(), key=lambda x: -x[1])[:30])
-            write_json(PANEL_CFG, c)
+            save_panel(c)
 
     def end_session(self, token):
         with locked("panel"):
             c = read_json(PANEL_CFG, {})
             c.get("sessions", {}).pop(token_id(token), None)
-            write_json(PANEL_CFG, c)
+            c.get("devices", {}).pop(token_id(token), None)
+            save_panel(c)
 
     def cached(self, key, ttl, fn, fresh=False):
         hit = self.cache.get(key)
@@ -5513,7 +5825,7 @@ def api_do(d, host="", mark=None):
         with locked("panel"):
             c = read_json(PANEL_CFG, {})
             c["keys"] = [k for k in c.get("keys", []) if k["id"] != g("id")]
-            write_json(PANEL_CFG, c)
+            save_panel(c)
         return {}
     elif op == "totp.on":
         codes = totp_on(g("secret"), g("code"), mark)
@@ -5523,7 +5835,7 @@ def api_do(d, host="", mark=None):
         with locked("panel"):
             c = read_json(PANEL_CFG, {})
             c.pop("totp", None)
-            write_json(PANEL_CFG, c)
+            save_panel(c)
         door_changed()
         return {}
     elif op == "claude.update":
@@ -5692,7 +6004,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def authed(self):
         t = self.token()
-        return bool(t) and session_live(token_id(t))
+        if not t:
+            return False
+        sid, c, now = token_id(t), read_json(PANEL_CFG, {}), time.time()
+        if c.get("sessions", {}).get(sid, 0) <= now:
+            return False
+        record = c.get("devices", {}).get(sid)  # none for a session made by version 2.0, which is never renewed
+        if record and now - record["used"] > USED_EVERY:
+            P.touch(sid, self.visitor())
+        return True
 
     def signed_in(self):
         """`authed`, answering 401 when not. Asked again once a body is in: only a session that is still there acts."""
@@ -5827,10 +6147,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         p = fs_path(q.get("path"))
         if not p.is_dir():
             raise Err("That is not a folder", "هاد مش مجلد")
-        fd, tmp = tempfile.mkstemp(prefix="ws-", suffix=".zip")
-        os.close(fd)
+        if q.get("check"):  # the page asks first, so that it can show a refusal itself
+            zip_fits(zip_plan(p)[1])
+            return self.reply(200, {})
+        tmp = fs_pack(p)
         try:
-            fs_zip(p, tmp)
             self.send_file(Path(tmp), "application/zip", [("Content-Disposition", "attachment; filename*=UTF-8''%s.zip" % urllib.parse.quote(p.name or "files"))], "default-src 'none'")
         finally:
             os.unlink(tmp)
@@ -5923,10 +6244,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if wait > 0:
                 m = int(wait // 60) + 1
                 return self.reply(429, {"error": said(T("Too many attempts. Wait %d min." % m, "محاولات كثيرة. استنى %d دقيقة." % m))})
-            proof = door_mark()  # read before the check: see still_holds
+            proof, how = door_mark(), "pw"  # read before the check: see still_holds
             try:
                 if isinstance(d.get("key"), dict):
-                    proof["key"] = passkey_ok(self.host(), d["key"])
+                    proof["key"], how = passkey_ok(self.host(), d["key"]), "key"
                 else:
                     pw = str(d.get("password") or "")[:1000]
                     proof["salt"] = check_password(pw) if pw else ""
@@ -5939,16 +6260,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             e = Err("That code is not right", "الكود مش مزبوط")
                             e.data = {"need": "code"}
                             raise e
+                        how = "code"
             except Err as e:
                 P.wrong(ip)
                 time.sleep(0.4)
                 return self.reply(403, dict(getattr(e, "data", {}), error=said(e)))
-        token = P.new_session(proof)
+        token = P.new_session(self.device(d, how, ip), proof)
         if not token:
             return self.reply(403, {"error": said(NOT_YOU)})
         with P.lock:
             P.right(ip)
-        self.reply(200, {}, extra=[self.cookie(token, SESSION_DAYS * 86400)])
+        self.reply(200, {}, extra=[self.cookie(token, SESSION_MAX_DAYS * 86400)])  # the server decides when it ends
+
+    def device(self, d, how, ip):
+        """The record of a device that signs in. The header of the browser is not kept, only the name made from it."""
+        return {"name": device_name(self.headers.get("User-Agent") or ""), "app": d.get("app") is True, "how": how, "ip": as_address(ip)}
 
     def upload(self, q, n):
         """Save a file into a folder or attach it to a chat, or read a skill archive."""
@@ -6036,6 +6362,7 @@ def cmd_web():
         with contextlib.suppress(OSError):
             two = Server((P.also, PORT), Handler)
             threading.Thread(target=two.serve_forever, daemon=True).start()
+    chrome_forget_gone()
     threading.Thread(target=watch_loop, daemon=True).start()
     print("[ws] panel %s on http://%s:%d" % (VERSION, BIND, PORT), flush=True)
     try:
@@ -6175,7 +6502,7 @@ def cmd_setup():
     with locked("panel"):
         c = read_json(PANEL_CFG, {})
         c["port"] = PORT
-        write_json(PANEL_CFG, c)
+        save_panel(c)
     restart_panel()
     print("\nThe panel is running.")
     url = read_json(PANEL_CFG, {}).get("url")

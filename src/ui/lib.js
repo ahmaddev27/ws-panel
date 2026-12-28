@@ -1,6 +1,7 @@
 // Talking to the server, the shared state, two languages, and small helpers.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { chosenLang, firstLang } from "./lang.js";
+import { sessions } from "./session.js";
 
 // ---- choices kept in this browser
 export const keep = {
@@ -33,7 +34,7 @@ async function request(method, path, query, body, raw) {
   let r;
   try { r = await fetch(path + (query ? "?" + new URLSearchParams(query) : ""), opt); } catch { const e = new ApiError(L("No connection to the server", "ما في اتصال بالسيرفر")); e.offline = true; throw e; }
   const d = await r.json().catch(() => ({}));
-  if (r.status === 401) { store.set({ auth: false }); throw new ApiError(L("Sign in", "سجّل دخول")); }
+  if (r.status === 401) { session.lost(); const e = new ApiError(L("Sign in", "سجّل دخول")); e.status = 401; throw e; }
   if (!r.ok) { const e = new ApiError(d.error || L("Something went wrong", "صار خطأ") + " (" + r.status + ")"); e.data = d; e.status = r.status; throw e; }
   return d;
 }
@@ -43,7 +44,7 @@ export const upload = (query, file) => request("POST", "/api/upload", query, nul
 
 // ---- shared state
 export const store = {
-  s: { auth: null, data: null, sys: null, h: "", offline: false, toasts: [], sheet: null, pop: null, route: parseRoute(), args: {} },
+  s: { auth: null, out: false, data: null, sys: null, h: "", offline: false, toasts: [], sheet: null, pop: null, route: parseRoute(), args: {} },
   subs: new Set(),
   set(patch) { store.s = { ...store.s, ...patch }; store.subs.forEach((f) => f()); },
 };
@@ -52,13 +53,18 @@ export function useStore() {
   useEffect(() => { const f = () => tick((n) => n + 1); store.subs.add(f); return () => store.subs.delete(f); }, []);
   return store.s;
 }
-let refreshing = null;
+export const session = sessions(keep, store);
+let pending = null;
 export function refresh() {
-  if (refreshing) return refreshing;
-  refreshing = get("/api/state", store.s.h ? { h: store.s.h } : null).then((r) => {
-    store.set({ auth: true, offline: false, sys: r.sys, ...(r.data ? { data: r.data, h: r.h } : {}) });
-  }).catch((e) => { if (e.offline) store.set({ offline: true }); }).finally(() => { refreshing = null; });
-  return refreshing;
+  if (pending?.counts()) return pending.done; // one from before a sign-out is not waited for
+  const counts = session.asking(), mine = { counts };
+  mine.done = get("/api/state", store.s.h ? { h: store.s.h } : null).then((r) => {
+    if (!counts()) return;
+    session.seen();
+    store.set({ auth: true, out: false, offline: false, sys: r.sys, ...(r.data ? { data: r.data, h: r.h } : {}) });
+  }).catch((e) => { if (e.offline) store.set({ offline: true }); }).finally(() => { if (pending === mine) pending = null; });
+  pending = mine;
+  return mine.done;
 }
 
 // ---- where we are: #/<project>/<app>, or #//<app> for what belongs to every project
@@ -68,7 +74,8 @@ export function parseRoute() {
 }
 export const link = (p, app) => "#/" + encodeURIComponent(p || "") + (app ? "/" + encodeURIComponent(app) : "");
 export function go(p, app) { location.hash = link(p, app); }
-window.addEventListener("hashchange", () => store.set({ route: parseRoute(), sheet: null, pop: null }));
+// leaving the screen closes a sheet as its X does
+window.addEventListener("hashchange", () => { store.s.sheet?.done?.(false); store.set({ route: parseRoute(), sheet: null, pop: null }); });
 
 // ---- messages and dialogs
 let tid = 0;
@@ -155,6 +162,8 @@ export function ago(t) {
   return !isFinite(sec) ? "" : sec < 50 ? L("just now", "هلأ") : L(span(sec) + " ago", "قبل " + span(sec));
 }
 export const clock = (t) => new Date(t * 1000).toLocaleTimeString(L("en-GB", "ar-u-nu-latn"), { hour: "numeric", minute: "2-digit" });
+// A phone keeps separate cookies for its browser and for the app on the home screen: a sign-in says which it is.
+export const homeApp = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 /** Keep "3.4 GB" together, left-to-right, inside an Arabic sentence. */
 export const ltr = (s) => "\u2066" + s + "\u2069";
 export const bytes = (b) => ltr(b < 1000 ? b + " B" : b < 1e6 ? (b / 1024).toFixed(b < 1e4 ? 1 : 0) + " KB" : b < 1e9 ? (b / 2 ** 20).toFixed(1) + " MB" : (b / 2 ** 30).toFixed(1) + " GB");
