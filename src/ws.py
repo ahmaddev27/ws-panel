@@ -2816,11 +2816,34 @@ def port_busy(n):
         return t.connect_ex(("127.0.0.1", n)) == 0
 
 
+def chrome_dial(port, timeout=2):
+    """A connection to the browser's port, handed out only when a program of ours holds the other end. Nothing is sent before that."""
+    s = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+    end = time.time() + timeout
+    who = peer_uid(s)
+    while who is None and time.time() < end:  # the list names no owner until the other side has accepted
+        time.sleep(0.02)
+        who = peer_uid(s)
+    if who == os.getuid():
+        return s
+    s.close()
+    raise OSError("no program of ours answers on port %d" % port)
+
+
 def chrome_json(path, timeout=2):
-    if not chrome_port():
+    port = chrome_port()
+    if not port:
         raise OSError("not started")
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open("http://127.0.0.1:%d%s" % (chrome_port(), path), timeout=timeout) as r:
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        c.sock = chrome_dial(port, timeout)
+        c.request("GET", path)
+        r = c.getresponse()
+        if r.status != 200:
+            raise OSError("the browser said %d" % r.status)
         return json.loads(r.read())
+    finally:
+        c.close()
 
 
 def chrome_on():
@@ -2875,8 +2898,8 @@ def chrome_plan():
     return [sys.executable or "python3", str(SELF), "_relay", str(port), "/bin/sh", "-c", CHROME_RUN, "sh", display] + args + shlex.split(os.environ.get("WS_CHROME_ARGS") or "")
 
 
-def same_user(sock):
-    """Is the program at the other end of a local connection one of ours? Linux keeps the owner of every connection in a list."""
+def peer_uid(sock):
+    """The user of the program at the other end of a local connection, or None while there is none to name. Linux keeps a list."""
     try:
         far, near = "%04X" % sock.getpeername()[1], "%04X" % sock.getsockname()[1]
         for f, ip in (("/proc/net/tcp", "0100007F"), ("/proc/net/tcp6", "0000000000000000FFFF00000100007F")):
@@ -2885,10 +2908,15 @@ def same_user(sock):
                     for l in h:
                         b = l.split()
                         if b[1:3] == ["%s:%s" % (ip, far), "%s:%s" % (ip, near)]:
-                            return int(b[7]) == os.getuid() and b[9] != "0"  # no inode: the program has gone, and the owner in the list means nothing
+                            return int(b[7]) if b[9] != "0" else None  # no inode: no program holds it, and the owner in the list means nothing
     except (OSError, ValueError, IndexError):
         pass
-    return False
+    return None
+
+
+def same_user(sock):
+    """Is the program at the other end of a local connection one of ours?"""
+    return peer_uid(sock) == os.getuid()
 
 
 def upgrade(h):
@@ -3082,6 +3110,13 @@ def chrome_rank():
                         f.write("600")
 
 
+def chrome_forget_gone():
+    """A port file without a browser window is a leftover: its number says nothing about who answers there."""
+    if "chrome" not in win_map().get(PANEL, {}):
+        with contextlib.suppress(OSError):
+            CHROME_AT.unlink()
+
+
 def chrome_up(wait=25):
     """Make sure the browser runs. Returns True once it answers."""
     if chrome_on():
@@ -3090,9 +3125,7 @@ def chrome_up(wait=25):
         raise NO_CHROME
     need_room(700)
     CHROME_USED.touch()
-    if "chrome" not in win_map().get(PANEL, {}):
-        with contextlib.suppress(OSError):
-            CHROME_AT.unlink()
+    chrome_forget_gone()
     ensure_window(PANEL, "chrome", HOME, pane_argv("chrome"))
     end = time.time() + wait
     while time.time() < end:
@@ -3186,7 +3219,7 @@ class Cdp:
     def __init__(self, on):
         path = urllib.parse.urlsplit(chrome_json("/json/version")["webSocketDebuggerUrl"]).path
         port = chrome_port()
-        s = socket.create_connection(("127.0.0.1", port), timeout=8)
+        s = chrome_dial(port, 8)
         s.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
                    "Sec-WebSocket-Version: 13\r\n\r\n" % (path, port, base64.b64encode(os.urandom(16)).decode())).encode())
         f = s.makefile("rb")
@@ -3595,6 +3628,48 @@ def chrome_shot(project):
     return {"path": str(f.resolve()), "url": t["url"]}
 
 
+OTHER_PORT = Err("Your browser does not answer where Claude's browser tool looks for it. Restart Claude in this project, then try again.",
+                 "متصفحك مش على المنفذ اللي بتدوّر عليه أداة المتصفح تبعت Claude . شغّل Claude من جديد بهالمشروع وجرّب كمان مرة.")
+
+
+def browser_for_tool(port):
+    """Open the browser for a call of Claude's tool. Returns None when the call may go on: the tool knows one port for its whole
+    life, so it gets a call only while our own browser answers on that port. Otherwise returns what stands in the way."""
+    why = None
+    os.environ["WS_CHROME_PORT"] = str(port)
+    try:
+        chrome_up()
+        CHROME_USED.touch()
+    except Err as e:
+        why = e
+    except OSError:
+        pass
+    return None if chrome_port() == port and chrome_on() else why or OTHER_PORT
+
+
+def mcp_refusal(line, why):
+    """The answer to a tool call that is not passed on, or nothing for a line that asks for no answer."""
+    try:
+        n = json.loads(line)["id"]
+    except (ValueError, KeyError, TypeError):
+        return b""
+    text = why.ar if saved_ar() else str(why)
+    return json.dumps({"jsonrpc": "2.0", "id": n, "result": {"isError": True, "content": [{"type": "text", "text": text}]}}).encode() + b"\n"
+
+
+def mcp_say(data, lock):
+    """One whole line to Claude: the tool server and we both write there."""
+    with lock:
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+
+
+def mcp_pass_back(src, lock):
+    with contextlib.suppress(OSError, ValueError), src:
+        for line in src:
+            mcp_say(line, lock)
+
+
 def run_mcp():
     """Claude's own way into the shared browser: Google's chrome-devtools-mcp, with the browser started when it is first used."""
     argv = shlex.split(os.environ.get("WS_CHROME_MCP") or "npx -y chrome-devtools-mcp@1")
@@ -3603,20 +3678,25 @@ def run_mcp():
         port = as_int(os.environ.get("WS_CHROME_PORT"), 9333)
         while port_busy(port):
             port += 1
-    p = subprocess.Popen(argv + ["--browserUrl", "http://127.0.0.1:%d" % port, "--no-usage-statistics", "--no-performance-crux"], stdin=subprocess.PIPE)
+    p = subprocess.Popen(argv + ["--browserUrl", "http://127.0.0.1:%d" % port, "--no-usage-statistics", "--no-performance-crux"],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    lock = threading.Lock()
+    back = threading.Thread(target=mcp_pass_back, args=(p.stdout, lock), daemon=True)
+    back.start()
     try:
         for line in sys.stdin.buffer:
-            if b'"tools/call"' in line:
-                with contextlib.suppress(Err, OSError):
-                    os.environ["WS_CHROME_PORT"] = str(port)
-                    chrome_up()
-                    CHROME_USED.touch()
+            why = browser_for_tool(port) if b'"tools/call"' in line else None
+            if why:
+                mcp_say(mcp_refusal(line, why), lock)
+                continue
             p.stdin.write(line)
             p.stdin.flush()
         p.stdin.close()
     except (OSError, KeyboardInterrupt):
         p.terminate()
-    return p.wait()
+    rc = p.wait()
+    back.join(5)  # its last answers; a program it left behind may hold the pipe open
+    return rc
 
 
 # ------------------------------------------------------------------- files
@@ -5881,6 +5961,7 @@ def cmd_web():
         with contextlib.suppress(OSError):
             two = Server((P.also, PORT), Handler)
             threading.Thread(target=two.serve_forever, daemon=True).start()
+    chrome_forget_gone()
     threading.Thread(target=watch_loop, daemon=True).start()
     print("[ws] panel %s on http://%s:%d" % (VERSION, BIND, PORT), flush=True)
     try:
