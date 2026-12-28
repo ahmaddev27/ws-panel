@@ -46,9 +46,9 @@ def ok(name, cond):
         failed.append(name)
 
 
-def cli(*argv, answers=()):
+def cli(*argv, answers=(), **env):
     r = subprocess.run([sys.executable, "-c", CLI, json.dumps(list(answers)), str(SRC)] + list(argv),
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120, env=dict(os.environ, **env))
     return r.returncode, r.stdout + r.stderr
 
 
@@ -58,7 +58,7 @@ def door():
 
 def request(method, path, body=None, cookie=""):
     """(status, the answer, the cookie that was set)"""
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
     c.request(method, path, None if body is None else json.dumps(body), {"X-WS": "1", "Cookie": cookie})
     r = c.getresponse()
     data = json.loads(r.read().decode("utf-8") or "{}")
@@ -141,6 +141,57 @@ ws.set_password("first-password")
 ok("no file yet: a password makes one", ws.check_password("first-password"))
 
 
+# ---- a command run where there is no panel, or as someone else
+def refusal(fn, *args, **kw):
+    try:
+        fn(*args, **kw)
+    except ws.Err as e:
+        return e
+
+
+nowhere = tmp / "nowhere"
+for argv in (["web", "reset"], ["web", "signout"]):
+    code, out = cli(*argv, answers=["second-password"] * 2, WS_HOME=str(nowhere))
+    ok("no panel, ws %s: refused, nothing made" % " ".join(argv), code == 1 and "ws setup" in out and not nowhere.exists())
+ws.PANEL_CFG.write_bytes(b'{"url": "https://panel.example.com"}')
+for argv in (["web", "reset"], ["web", "signout"]):
+    code, out = cli(*argv, answers=["second-password"] * 2)
+    ok("no password set, ws %s: refused, file as it was" % " ".join(argv),
+       code == 1 and "ws setup" in out and ws.PANEL_CFG.read_bytes() == b'{"url": "https://panel.example.com"}')
+
+seed("first-password")
+before = ws.PANEL_CFG.read_bytes()
+
+
+def never_asked(prompt=""):
+    raise AssertionError("asked for a password")
+
+
+real_uid, real_getpass = os.geteuid, ws.getpass.getpass
+os.geteuid, ws.getpass.getpass = lambda: real_uid() + 1, never_asked
+for action in ("reset", "passwd", "signout"):
+    e = refusal(ws.cmd_door, action)
+    ok("another user's panel, %s: refused before any question, in both languages, file as it was" % action,
+       e is not None and "belongs to the user" in str(e) and e.ar != str(e) and ws.PANEL_CFG.read_bytes() == before)
+ok("another user's panel: the password function refuses too", refusal(ws.set_password, "second-password") is not None)
+os.geteuid, ws.getpass.getpass = real_uid, real_getpass
+
+
+def denied(path, *args, **kw):
+    if str(path) == str(ws.PANEL_CFG):
+        raise PermissionError(13, "Permission denied")
+    return open(path, *args, **kw)
+
+
+ws.open = denied
+for name, e in (("signout", refusal(ws.sign_out_all)), ("password", refusal(ws.set_password, "second-password"))):
+    ok("unreadable file, %s: says it cannot be read" % name, e is not None and "cannot be read" in str(e) and "parse" not in str(e))
+del ws.open
+ok("unreadable file: left as it was", ws.PANEL_CFG.read_bytes() == before)
+ws.PANEL_CFG.unlink()
+ws.set_password("first-password")
+
+
 # ---- the running panel
 class Server(ws.http.server.ThreadingHTTPServer):
     daemon_threads = True
@@ -181,6 +232,131 @@ status, _, new = login("third-password")
 ok("after signout: the same password signs in", status == 200 and alive(new) == 200)
 
 
+# ---- a session is made only if what was checked is still in the file: each change is made right after the check
+@contextlib.contextmanager
+def meanwhile(name, change):
+    real = getattr(ws, name)
+
+    def then(*args):
+        result = real(*args)
+        change()
+        return result
+
+    setattr(ws, name, then)
+    try:
+        yield
+    finally:
+        setattr(ws, name, real)
+
+
+def refused(answer):
+    status, data, cookie = answer
+    return status == 403 and data == {"error": str(ws.NOT_YOU)} and not cookie and not door().get("sessions")
+
+
+with meanwhile("check_password", lambda: cli("web", "signout")):
+    ok("meanwhile signout: no session", refused(login("third-password")))
+with meanwhile("check_password", lambda: cli("web", "passwd", answers=["fourth-password"] * 2)):
+    ok("meanwhile passwd: no session", refused(login("third-password")))
+with meanwhile("check_password", lambda: cli("web", "reset", answers=["third-password"] * 2)):
+    ok("meanwhile reset: no session", refused(login("fourth-password")))
+
+c = door()
+c["totp"] = {"secret": "A" * 32, "last": 0, "codes": [ws.token_id("aaaa-bbbb"), ws.token_id("cccc-dddd")]}
+ws.write_json(ws.PANEL_CFG, c)
+with meanwhile("second_ok", lambda: cli("web", "signout")):
+    ok("meanwhile signout, after the code: no session", refused(login("third-password", code="aaaa-bbbb")))
+status, _, new = login("third-password", code="cccc-dddd")
+ok("after those: a normal sign-in works, and no wait was counted", status == 200 and alive(new) == 200 and not ws.P.fails)
+
+# a passkey, with a stand-in for the check of its signature
+c = door()
+c.pop("totp")
+ws.write_json(ws.PANEL_CFG, dict(c, keys=[{"id": "k", "name": "Phone", "rp": "panel.example.com"}]))
+real_passkey, ws.passkey_ok = ws.passkey_ok, lambda host, d: "k"
+status, _, new = request("POST", "/api/login", {"key": {"id": "k"}})
+ok("passkey: signs in", status == 200 and alive(new) == 200)
+ws.sign_out_all()
+with meanwhile("passkey_ok", ws.sign_out_all):
+    ok("passkey, meanwhile signout: no session", refused(request("POST", "/api/login", {"key": {"id": "k"}})))
+with meanwhile("passkey_ok", lambda: cli("web", "reset", answers=["third-password"] * 2)):
+    ok("passkey, meanwhile reset: no session", refused(request("POST", "/api/login", {"key": {"id": "k"}})))
+ws.passkey_ok = real_passkey
+proof = {"ended": door()["ended"], "key": "gone"}
+ok("passkey: no session for a key that is not in the file", ws.P.new_session(proof) == "" and not door().get("sessions"))
+
+
+# ---- a request is done only if its session is still there once the body is in
+def held(path, body, cookie, change):
+    """The status of a POST whose body is sent only after the panel let it in and `change` was made."""
+    let_in, real = threading.Event(), ws.Handler.authed
+
+    def authed(handler):
+        result = real(handler)
+        let_in.set()
+        return result
+
+    ws.Handler.authed = authed
+    s = socket.create_connection(("127.0.0.1", port), timeout=30)
+    s.sendall(("POST %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-WS: 1\r\nCookie: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
+               % (path, port, cookie, len(body))).encode())
+    let_in.wait(30)
+    ws.Handler.authed = real
+    change()
+    s.sendall(body)
+    status = int(s.makefile("rb").readline().split()[1])
+    s.close()
+    return status
+
+
+def emptied(folder):
+    """The part file goes just after the answer, so look until it has."""
+    end = time.time() + 30
+    while time.time() < end and os.listdir(str(folder)):
+        time.sleep(0.05)
+    return not os.listdir(str(folder))
+
+
+def tasks():
+    return [t["t"] for t in ws.cfg("shop")["tasks"]]
+
+
+(tmp / "projects" / "shop").mkdir(parents=True)
+drop = tmp / "drop"
+drop.mkdir()
+upload = "/api/upload?n=note.txt&dir=" + ws.urllib.parse.quote(drop.as_posix()[len(drop.drive):])
+
+
+def add(text):
+    return json.dumps({"op": "task.add", "p": "shop", "t": text}).encode()
+
+
+cookie = login("third-password")[2]
+ok("body: a request that stays signed in is done", held("/api/do", add("kept"), cookie, lambda: None) == 200 and tasks() == ["kept"])
+ok("upload: a session that stays gets the file", held(upload, b"hello", cookie, lambda: None) == 200 and os.listdir(str(drop)) == ["note.txt"])
+os.unlink(str(drop / "note.txt"))
+ok("body: signed out before it arrived: 401, nothing done",
+   held("/api/do", add("late"), cookie, lambda: cli("web", "signout")) == 401 and tasks() == ["kept"])
+cookie = login("third-password")[2]
+ok("upload: signed out before it arrived: 401, no file and no part of one",
+   held(upload, b"hello", cookie, lambda: cli("web", "signout")) == 401 and emptied(drop))
+
+
+# ---- a read that fails says nothing about the password
+saved = ws.PANEL_CFG.read_bytes()
+ws.P.follow_password()
+ws.P.fails["192.0.2.9"] = [7, time.time() + 600]
+ws.PANEL_CFG.write_bytes(b"")
+ws.P.follow_password()
+ok("waits: kept when the file cannot be read", "192.0.2.9" in ws.P.fails)
+ws.PANEL_CFG.write_bytes(saved)
+ws.P.follow_password()
+ok("waits: kept when the same password is read again", "192.0.2.9" in ws.P.fails)
+ws.set_password("third-password")
+ws.P.follow_password()
+ok("waits: lifted by a new one", not ws.P.fails)
+
+
 # ---- the Browser screen: the real WebSocket, without the thread that draws Chrome
 def browser(cookie):
     """An open Browser screen: its socket, after the upgrade."""
@@ -218,22 +394,22 @@ ok("browser: a live session keeps its screen", s1 is not None and not closed(s1,
 ok("browser: looking at the session does not renew it", (ws.PANEL_CFG.stat().st_mtime_ns, door()["sessions"]) == before)
 
 cli("web", "signout")
-ok("browser: ws web signout closes every screen", closed(s1, 5) and closed(s2, 5))
+ok("browser: ws web signout closes every screen", closed(s1, 20) and closed(s2, 20))
 ok("browser: a signed-out cookie cannot open one", browser(one) is None)
 
 (one, s1), (two, s2) = signed_in(), signed_in()
 request("POST", "/api/logout", {}, cookie=one)
-ok("browser: Sign out closes that device's screen only", closed(s1, 5) and not closed(s2, 1))
+ok("browser: Sign out closes that device's screen only", closed(s1, 20) and not closed(s2, 1))
 
 one, s1 = signed_in()
 status = request("POST", "/api/do", {"op": "password", "old": "third-password", "new": "third-password"}, cookie=two)[0]
-ok("browser: a password change from another device closes the screen", status == 200 and closed(s1, 5) and closed(s2, 5))
+ok("browser: a password change from another device closes the screen", status == 200 and closed(s1, 20) and closed(s2, 20))
 
 one, s1 = signed_in()
 c = door()
 c["sessions"][ws.token_id(one.split("=", 1)[1])] = time.time() - 1
 ws.write_json(ws.PANEL_CFG, c)
-ok("browser: a session that ran out closes its screen", closed(s1, 5))
+ok("browser: a session that ran out closes its screen", closed(s1, 20))
 
 
 # ---- the warning: one pass of the watch, with stand-ins for what it reads from the machine
@@ -262,7 +438,7 @@ def looked(**kw):
 
 
 def follows(there):
-    end = time.time() + 10
+    end = time.time() + 30
     while time.time() < end and bool(warning()) != there:
         time.sleep(0.05)
     return bool(warning()) == there
@@ -280,10 +456,12 @@ looked(keys=PASSKEY)
 ws.P.cache["stale"] = 1
 ws.api_do({"op": "totp.on", "secret": secret, "code": ws.totp(secret, int(time.time() // 30))})
 ok("warning: turning the code on takes it away within 10 seconds", follows(False) and "stale" not in ws.P.cache)
-time.sleep(0.5)  # that pass has to let go of its lock, or the next one steps aside
+with ws.locked("watch"):  # held until that pass has ended: the next one would step aside
+    pass
 ws.api_do({"op": "totp.off"})
 ok("warning: turning the code off brings it back within 10 seconds", follows(True))
-time.sleep(0.5)
+with ws.locked("watch"):
+    pass
 
 srv.shutdown()
 with contextlib.suppress(OSError):

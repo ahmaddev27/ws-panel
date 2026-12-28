@@ -4683,6 +4683,36 @@ def pw_hash(password, salt):
     return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
 
 
+def own_panel(need_password=False):
+    """Refuse before anything is written, the lock file included: what another user makes there, the panel cannot open.
+    With `need_password`, also refuse where this user has no panel yet: such a change must not be what makes one."""
+    for path in (WS_HOME, PANEL_CFG):
+        try:
+            owner = path.stat().st_uid
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            raise cannot_read(e)
+        if owner != os.geteuid():
+            raise Err("%s belongs to the user %s. Run this command as that user." % (path, user_name(owner)),
+                      "هاد تبع المستخدم %s: %s. شغّل الأمر من حسابه." % (user_name(owner), path))
+    if not door_file().get("hash") and need_password:
+        me = user_name(os.geteuid())
+        raise Err("The user %s has no panel here. Run this as the panel's user. To set one up there: ws setup" % me,
+                  "ما في لوحة للمستخدم %s هون. شغّل الأمر من حساب صاحب اللوحة، وإذا لسا ما انعملت: ws setup" % me)
+
+
+def user_name(uid):
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return str(uid)
+
+
+def cannot_read(e):
+    return Err("panel.json cannot be read: %s" % e.strerror, "ما قدرت أقرا ملف panel.json: %s" % e.strerror)
+
+
 def door_file():
     """panel.json before it is written over. One that does not parse is left alone: its address and port would be lost."""
     try:
@@ -4690,7 +4720,9 @@ def door_file():
             c = json.load(f)
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError):
+    except OSError as e:
+        raise cannot_read(e)
+    except ValueError:
         c = None
     if not isinstance(c, dict):
         raise Err("panel.json does not parse. Repair it or move it aside, then run this again. With the file moved aside, set the address again with: ws domain",
@@ -4700,6 +4732,7 @@ def door_file():
 
 def end_all(c):
     c["sessions"] = {}
+    c["ended"] = secrets.token_hex(8)  # a session is made only while this mark is the one that was read before its check
     c.pop("devices", None)
 
 
@@ -4707,6 +4740,7 @@ def set_password(password, reset=False):
     """A new password signs every device out. `reset` also removes every other way in."""
     if len(password) < 8:
         raise Err("Use at least 8 characters", "كلمة السر لازم تكون 8 خانات أو أكثر")
+    own_panel(need_password=reset)
     salt = secrets.token_bytes(16)
     with locked("panel"):
         c = door_file()
@@ -4719,6 +4753,7 @@ def set_password(password, reset=False):
 
 
 def sign_out_all():
+    own_panel(need_password=True)
     with locked("panel"):
         c = door_file()
         end_all(c)
@@ -4726,11 +4761,21 @@ def sign_out_all():
 
 
 def check_password(password):
+    """The salt it was checked with, or "" when it is not the password."""
     c = read_json(PANEL_CFG, {})
     try:
-        return hmac.compare_digest(pw_hash(password, bytes.fromhex(c["salt"])), bytes.fromhex(c["hash"]))
+        return c["salt"] if hmac.compare_digest(pw_hash(password, bytes.fromhex(c["salt"])), bytes.fromhex(c["hash"])) else ""
     except (KeyError, ValueError):
+        return ""
+
+
+def still_holds(c, proof):
+    """Is what a sign-in was checked against still in the file, with no sign-out of every device since it began?"""
+    if c.get("ended") != proof["ended"]:
         return False
+    if "key" in proof:
+        return any(k["id"] == proof["key"] for k in c.get("keys", []))
+    return c.get("salt") == proof["salt"]
 
 
 def token_id(token):
@@ -4912,7 +4957,7 @@ def passkey_ok(host, d):
     raw = key_check(host, "webauthn.get", d.get("client"), auth)
     if not signed(key_parse(un64u(k["pub"])), un64u(d.get("sig")), auth + hashlib.sha256(raw).digest()):
         raise Err(NOT_YOU)
-    return True
+    return k["id"]
 
 
 # ------------------------------------------------- a code from an app (TOTP)
@@ -5001,10 +5046,13 @@ class PanelState:
         self.also = ""
         self.panes = {}
 
-    def new_session(self):
+    def new_session(self, proof):
+        """A token for a new session, or "" when what was checked is no longer in the file."""
         token, now = secrets.token_urlsafe(32), time.time()
         with locked("panel"):
             c = read_json(PANEL_CFG, {})
+            if not still_holds(c, proof):
+                return ""
             live = {k: v for k, v in c.get("sessions", {}).items() if v > now}
             live[token_id(token)] = now + SESSION_DAYS * 86400
             c["sessions"] = live
@@ -5014,7 +5062,7 @@ class PanelState:
     def follow_password(self):
         """Waits and counts end with the password they were counted against, which another process may have changed."""
         salt = read_json(PANEL_CFG, {}).get("salt")
-        if salt != self.salt:
+        if salt and salt != self.salt:  # a read that failed says nothing about the password
             self.salt = salt
             self.fails.clear()
             self.recent.clear()
@@ -5625,6 +5673,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         t = self.token()
         return bool(t) and session_live(token_id(t))
 
+    def signed_in(self):
+        """`authed`, answering 401 when not. Asked again once a body is in: only a session that is still there acts."""
+        if self.authed():
+            return True
+        self.fail(401, "login")
+        return False
+
     def cookie(self, value, age):
         return ("Set-Cookie", "ws_s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Strict%s" % (value, age, "; Secure" if self.https() else ""))
 
@@ -5780,15 +5835,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.fail(411, "length required")
         if u.path in ("/api/login", "/api/passkey"):
             return self.login(n, u.path == "/api/passkey")
-        if not self.authed():
-            return self.fail(401, "login")
+        if not self.signed_in():
+            return
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if u.path == "/api/upload":
             return self.upload(q, n)
         if n > MAX_JSON:
             return self.fail(413, T("That is too much at once", "الطلب كبير كثير"))
+        body = self.rfile.read(n)
+        if not self.signed_in():
+            return
         try:
-            d = json.loads(self.rfile.read(n) or b"{}")
+            d = json.loads(body or b"{}")
         except ValueError:
             d = None
         if not isinstance(d, dict):
@@ -5841,12 +5899,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if wait > 0:
                 m = int(wait // 60) + 1
                 return self.reply(429, {"error": said(T("Too many attempts. Wait %d min." % m, "محاولات كثيرة. استنى %d دقيقة." % m))})
+            proof = {"ended": read_json(PANEL_CFG, {}).get("ended")}  # read before the check: see still_holds
             try:
                 if isinstance(d.get("key"), dict):
-                    passkey_ok(self.host(), d["key"])
+                    proof["key"] = passkey_ok(self.host(), d["key"])
                 else:
                     pw = str(d.get("password") or "")[:1000]
-                    if not pw or not check_password(pw):
+                    proof["salt"] = check_password(pw) if pw else ""
+                    if not proof["salt"]:
                         raise Err("Wrong password", "كلمة السر غلط")
                     if read_json(PANEL_CFG, {}).get("totp"):
                         if not d.get("code"):
@@ -5860,7 +5920,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 time.sleep(0.4)
                 return self.reply(403, dict(getattr(e, "data", {}), error=said(e)))
             P.right(ip)
-        self.reply(200, {}, extra=[self.cookie(P.new_session(), SESSION_DAYS * 86400)])
+        token = P.new_session(proof)
+        if not token:
+            return self.reply(403, {"error": said(NOT_YOU)})
+        self.reply(200, {}, extra=[self.cookie(token, SESSION_DAYS * 86400)])
 
     def upload(self, q, n):
         """Save a file into a folder or attach it to a chat, or read a skill archive."""
@@ -5895,6 +5958,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     left -= len(chunk)
             if left:
                 return self.fail(400, T("The upload was cut off. Try again.", "الرفع انقطع، جرّب مرة ثانية"))
+            if not self.signed_in():
+                return
             os.replace(str(tmp), str(path))
         except OSError as e:
             self.close_connection = True
@@ -6055,7 +6120,7 @@ def cmd_setup():
             print("\nThis system has no package for GitHub's gh tool. How to add it: https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n")
     if not shutil.which(claude_name()) and shutil.which("curl") and ask_yes("Install Claude Code with Anthropic's installer now?"):
         subprocess.call(["bash", "-c", "curl -fsSL https://claude.ai/install.sh | bash"])
-    door_file()  # stop here: the question below would be asked for ever
+    own_panel()  # stop here: the question below would be asked for ever
     if not panel_ready() or not ask_yes("The panel already has a password. Keep it?"):
         while True:
             a = getpass.getpass("Choose a password for the web panel (8+ characters): ")
@@ -6194,6 +6259,7 @@ def cmd_door(action):
         sign_out_all()
         print("Every device is signed out of the panel. The password, Face ID and the code from an app are as they were.")
         return
+    own_panel(need_password=action == "reset")  # say no before asking for anything
     set_password(ask_password(), reset=action == "reset")
     if action == "passwd":
         print("Saved. Everyone is signed out of the panel.")
