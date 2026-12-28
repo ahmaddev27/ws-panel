@@ -197,11 +197,6 @@ jobs:
       - name: The generated icon list matches the screens
         run: git diff --exit-code -- src/ui/icons.gen.js
 
-      - name: Lint
-        run: |
-          python3 -m pip install --quiet pyflakes
-          python3 -m pyflakes src/ws.py pack.py compare.py src/demo/page.py checks
-
       - name: The packed file starts and lists its commands
         run: python3 dist/ws.py help
 
@@ -231,20 +226,26 @@ jobs:
             dist/ws.py.sha256
           if-no-files-found: error
 
+      # After the upload: what is installed here cannot reach the file that is released.
+      - name: Lint
+        run: |
+          python3 -m pip install --quiet pyflakes
+          python3 -m pyflakes src/ws.py pack.py compare.py src/demo/page.py checks
+
   # The owner builds on Windows too. Only that it builds there, with Linux line endings.
   windows:
     name: Build on Windows
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
@@ -266,7 +267,7 @@ jobs:
       matrix:
         python: ["3.8", "3.13"]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python -m py_compile src/ws.py
       - run: python src/ws.py help
       # A stand-in crontab in a temp folder: no cron table is touched.
