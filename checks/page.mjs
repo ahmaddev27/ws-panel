@@ -1,5 +1,6 @@
 // What the page decides about Face ID and sign-out, with stand-ins for the browser: node checks/page.mjs
 import assert from "node:assert/strict";
+import { keyLine, lastUse, thisServer, wayIn } from "../src/ui/devices.js";
 import { answered, mayOffer, noted, outcome, settles } from "../src/ui/offer.js";
 import { sessions } from "../src/ui/session.js";
 
@@ -69,4 +70,16 @@ const offline = () => Promise.reject(Object.assign(new Error("x"), { offline: tr
   session.lost();
   assert.deepEqual([store.s.auth, store.s.out], [false, true], "a 401 to a password change is a lost session");
   console.log("ok  nothing but an answer signs the device out");
+}
+{
+  const en = (a) => a, arabic = (a, b) => b, ago = () => "2 hours ago", day = () => "3 May";
+  assert.deepEqual(["key", "pw", "code", ""].map((how) => wayIn(how, en)),
+    ["with Face ID or fingerprint", "with the password", "with the password and a code", ""]);
+  assert.equal(lastUse(1000, 1000 + 3599, en, ago), "Used in the last hour");
+  assert.equal(lastUse(1000, 1000 + 3600, en, ago), "Used 2 hours ago");
+  assert.deepEqual(["", "127.0.0.1", "::1", "203.0.113.9"].map(thisServer), [true, true, true, false]);
+  assert.equal(keyLine({ at: 1, here: true }, en, day), "Added 3 May");
+  assert.equal(keyLine({ at: 1, here: false }, en, day), "Added 3 May. From an earlier address: it does not work here.");
+  assert.equal(keyLine({ at: 1, here: false }, arabic, day), "انضافت 3 May. من عنوان قديم: ما بتشتغل هون.");
+  console.log("ok  the texts of a signed-in device and of a key");
 }

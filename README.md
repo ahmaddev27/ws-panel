@@ -66,6 +66,7 @@ ws domain panel.example.com        # set up the address (ws domain off removes i
 ws web restart                     # start the panel again
 ws web passwd                      # change the panel's password
 ws web signout                     # sign every device out of the panel
+ws web devices                     # the devices that are signed in
 ws web reset                       # locked out: a new password, and no other way in
 ws autostart on                    # come back by itself after a reboot
 ws doctor                          # what the server is missing
@@ -78,16 +79,19 @@ Before that day, keep the spare codes somewhere that is not the phone, and make 
 without the panel: from a computer or from the hosting company's console. `ws web reset` cannot be run from the panel's own
 terminal when you are signed out.
 
-1. With nothing but SSH: run `ws web reset`, sign in with the new password, add Face ID on the new phone, set up the code
+1. From another device that is still signed in: Settings > Getting in > Signed-in devices > the phone's row > Sign out.
+   Then remove the phone's Face ID key under Getting in.
+2. With no other device: sign in with the password and a spare code, then do step 1.
+3. With nothing but SSH: run `ws web reset`, sign in with the new password, add Face ID on the new phone, set up the code
    from an app again and save the new spare codes.
-2. If the password or the authenticator app was on the phone, change the password and set up the code from an app again,
-   also when you still got in from another device or with a spare code.
-3. A passkey usually lives in your Apple or Google account, not only in the phone. Remove the lost phone from that account
+4. If the password or the authenticator app was on the phone, change the password and set up the code from an app again,
+   also after steps 1 and 2.
+5. A passkey usually lives in your Apple or Google account, not only in the phone. Remove the lost phone from that account
    before you add Face ID again; otherwise the lost phone receives the new key too.
-4. If the phone was unlocked when it was taken, treat the server as entered: look at `~/.ssh/authorized_keys`, `crontab -l`
+6. If the phone was unlocked when it was taken, treat the server as entered: look at `~/.ssh/authorized_keys`, `crontab -l`
    and the tokens under `~/.ws`. A session is a shell; ending it does not undo what was done with it.
-5. A sign-in that was not you: step 1, then step 4. Signing the device out is the fast first move (`ws web signout`), but
-   it is not enough: whoever signed in still holds the way in that was used.
+7. A sign-in that was not you: step 3, then step 6. Signing the device out is the fast first move (in that list, or
+   `ws web signout`), but it is not enough: whoever signed in still holds the way in that was used.
 
 ## The code
 
