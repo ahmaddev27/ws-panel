@@ -10,7 +10,7 @@ Last update: 2026-12-28.
 | M0 · Repository and baseline | 10 | 10 | Done |
 | M1 · First install on a real server | 19 | 8 | The panel is installed. [#4] is next. [#3], the address, waits for M5 |
 | M2 · Tried for real | 10 | 0 | Starts with M1 |
-| M3 · Developing from the panel | 4 | 0 | Needs M1 |
+| M3 · Developing from the panel | 4 | 1 | Needs M1 |
 | M4 · Hardening | 9 | 2 | Open. Needs no server |
 | M5 · Sign-in and remembered devices | 13 | 1 | The owner accepted the spec's answers. [#14] is first |
 
@@ -84,7 +84,7 @@ Marks: ✅ done, 🔄 being worked on, ⬜ open, 👤 done by the owner, 🔒 de
 | T3.1 👤 Build on the server | ⬜ [#6] | |
 | T3.2 👤 The panel on the side | ⬜ [#6] | |
 | T3.3 The first change, from an issue to the running panel | ⬜ [#7] | |
-| T3.4 The task list shows GitHub issues and milestones | ⬜ [#35] | Designed in `docs/specs/tasks-github.md`. Waits for the owner's yes |
+| T3.4 The task list shows GitHub issues and milestones | ✅ [#35] | `checks/issues.py` with a stand-in `gh`, in the build check on Python 3.8 and 3.13: the list and its order, pull requests left out, each action, bad numbers, a refused request, a missing `gh`. An independent review of the change. Not looked at on a phone and not tried with a real repository |
 
 ## M4 · Hardening
 
@@ -162,6 +162,8 @@ Spec: [docs/specs/sign-in.md](docs/specs/sign-in.md).
 - 2026-12-28: The owner chose a name for the panel: [#1] is closed. [#3] moves behind M5.
 - 2026-12-28: The owner asked for the task list to be tied to GitHub issues and milestones. Designed in
   `docs/specs/tasks-github.md`, [#35], T3.4.
+- 2026-12-28: The owner said yes to the design and it is built: the Tasks screen of a project shows its GitHub
+  issues under their milestones, and a note can be made into an issue. Checked with a stand-in `gh` only.
 
 [#1]: https://github.com/ahmaddev27/ws-panel/issues/1
 [#2]: https://github.com/ahmaddev27/ws-panel/issues/2

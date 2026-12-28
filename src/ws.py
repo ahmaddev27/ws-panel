@@ -1026,6 +1026,7 @@ GIT_ENV = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0",
                GIT_SSH_COMMAND=os.environ.get("GIT_SSH_COMMAND") or "ssh -o BatchMode=yes")
 NO_GH = Err("GitHub is not connected. Connect it in Settings, or run: gh auth login",
             "حساب GitHub مش مربوط على السيرفر. اربطه من الإعدادات.")
+NO_GH_TOOL = Err("GitHub's tool (gh) is not on this server. See Monitor.", "أداة GitHub (‏gh) مش منزّلة على السيرفر. شوف شاشة المراقبة.")
 
 
 def git(path, *args, **kw):
@@ -1157,6 +1158,8 @@ def git_op(name, op, out, message=""):
 def gh_json(args, cwd=None, timeout=60):
     rc, out = sh(["gh"] + args, cwd=cwd, timeout=timeout, env=GIT_ENV)
     if rc != 0:
+        if rc == 127:
+            raise NO_GH_TOOL
         if "gh auth login" in out or rc == 4:
             raise NO_GH
         raise Err("gh %s failed: %s" % (" ".join(args[:2]), out.strip()[-300:]), out.strip()[-300:] or None)
@@ -1168,8 +1171,99 @@ def gh_json(args, cwd=None, timeout=60):
 
 def gh_repos():
     if not shutil.which("gh"):
-        raise Err("GitHub's tool (gh) is not on this server. See Monitor.", "أداة GitHub (‏gh) مش منزّلة على السيرفر. شوف شاشة المراقبة.")
+        raise NO_GH_TOOL
     return gh_json(["repo", "list", "--limit", "200", "--json", "nameWithOwner,isPrivate,description,pushedAt"])
+
+
+def gh_list(repo, what, pages):
+    rows = []
+    for page in range(1, pages + 1):
+        got = gh_json(["api", "repos/%s/%s?state=open&per_page=100&page=%d" % (repo, what, page)], timeout=30)
+        rows += got
+        if len(got) < 100:
+            break
+    return rows
+
+
+def gh_milestones(repo):
+    rows = [{"n": m["number"], "title": m.get("title") or "", "open": m.get("open_issues") or 0, "closed": m.get("closed_issues") or 0,
+             "due": m.get("due_on") or "", "url": m.get("html_url") or ""} for m in gh_list(repo, "milestones", 1)]
+    return sorted(rows, key=lambda m: (not m["due"], m["due"], m["title"].lower()))
+
+
+def gh_issues(repo, milestones):
+    """Open issues. GitHub lists pull requests among them; one in a closed milestone counts as having none."""
+    known = {m["n"] for m in milestones}
+
+    def milestone(i):
+        n = (i.get("milestone") or {}).get("number")
+        return n if n in known else 0
+
+    return [{"n": i["number"], "title": i.get("title") or "", "url": i.get("html_url") or "",
+             "labels": [x["name"] for x in i.get("labels") or []], "milestone": milestone(i)}
+            for i in gh_list(repo, "issues", 2) if "pull_request" not in i]
+
+
+def issues(name):
+    repo = git_info(need_project(name))["repo"]
+    if not repo:
+        return {"repo": ""}
+    d = {"repo": repo, "connected": True, "milestones": [], "issues": [], "error": ""}
+    try:
+        d["milestones"] = gh_milestones(repo)
+        d["issues"] = gh_issues(repo, d["milestones"])
+    except Err as e:
+        d["connected"] = e not in (NO_GH, NO_GH_TOOL)
+        d["error"] = said(e)
+    return d
+
+
+def issue_repo(name):
+    repo = git_info(need_project(name))["repo"]
+    if not repo:
+        raise Err("This project is not on GitHub", "هالمشروع مش على GitHub")
+    return repo
+
+
+def issue_number(x):
+    if not re.match(r"^[1-9][0-9]{0,9}\Z", str(x)):
+        raise Err("Bad issue or milestone number", "رقم الـ issue أو الـ milestone مش صح")
+    return str(x)
+
+
+def issue_new(repo, title, body="", milestone=0):
+    title = " ".join(str(title or "").split())[:200]
+    if not title:
+        raise Err("Write a title first", "اكتب العنوان أول")
+    args = ["api", "repos/%s/issues" % repo, "-X", "POST", "-f", "title=" + title, "-f", "body=" + str(body or "")[:20000]]
+    if milestone:
+        args += ["-F", "milestone=" + issue_number(milestone)]
+    r = gh_json(args)
+    return {"n": r["number"], "url": r.get("html_url") or ""}
+
+
+def task_issue(name, d):
+    """A note becomes an issue: it is removed only after GitHub has answered with the new number."""
+    row = [r for r in cfg(need_project(name))["tasks"] if r["id"] == d.get("id")]
+    if not row:
+        raise Err("That task is gone", "هالمهمة مش موجودة")
+    text = row[0]["t"]
+    new = issue_new(issue_repo(name), text, text if len(text) > 200 else "", d.get("milestone"))
+    with edit_state() as s:  # a note that was changed meanwhile stays: its new words are not in the issue
+        rows = s.setdefault("projects", {}).setdefault(name, {}).setdefault("tasks", [])
+        rows[:] = [r for r in rows if not (r["id"] == d.get("id") and r["t"] == text)]
+    return new
+
+
+def issue_op(name, op, d):
+    if op == "task.issue":
+        return task_issue(name, d)
+    repo = issue_repo(name)
+    if op == "issue.new":
+        return issue_new(repo, d.get("title"), d.get("body"), d.get("milestone"))
+    state = "state=" + ("closed" if op == "issue.close" else "open")
+    gh_json(["api", "repos/%s/issues/%s" % (repo, issue_number(d.get("n"))), "-X", "PATCH", "-f", state])
+    return {}
 
 
 def ci_runs(name):
@@ -5180,6 +5274,10 @@ def api_do(d, host=""):
         window_rm(p, g("w"))
     elif kind == "task" and verb in ("add", "set", "rm"):
         task_op(p, verb, d)
+    elif op in ("issue.new", "issue.close", "issue.reopen", "task.issue"):
+        r = issue_op(p, op, d)
+        P.cache.pop("issues:" + p, None)
+        return r
     elif kind == "git" and verb in ("fetch", "pull", "push", "commit", "branch", "pr"):
         need_project(p)
         return P.job(op, lambda out: git_op(p, verb, out, g("message")[:2000]))
@@ -5370,6 +5468,8 @@ def api_get(path, q):
         return {"text": git_diff(p, q.get("f", ""))}
     if path == "/api/ci":
         return P.cached("ci:" + p, 15, lambda: ci_runs(p), fresh)
+    if path == "/api/issues":
+        return P.cached("issues:" + p, 60, lambda: issues(p), fresh)
     if path == "/api/job":
         j = P.jobs.get(q.get("id", ""))
         if not j:
