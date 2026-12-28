@@ -4672,13 +4672,45 @@ def pw_hash(password, salt):
     return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
 
 
-def set_password(password):
+def door_file():
+    """panel.json before it is written over. One that does not parse is left alone: its address and port would be lost."""
+    try:
+        with open(str(PANEL_CFG), encoding="utf-8") as f:
+            c = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        c = None
+    if not isinstance(c, dict):
+        raise Err("panel.json does not parse. Repair it or move it aside, then run this again. With the file moved aside, set the address again with: ws domain",
+                  "ملف panel.json خربان. صلّحه أو انقله على جنب، وبعدها جرّب مرة ثانية. إذا نقلته، رجّع العنوان بالأمر: ws domain")
+    return c
+
+
+def end_all(c):
+    c["sessions"] = {}
+    c.pop("devices", None)
+
+
+def set_password(password, reset=False):
+    """A new password signs every device out. `reset` also removes every other way in."""
     if len(password) < 8:
         raise Err("Use at least 8 characters", "كلمة السر لازم تكون 8 خانات أو أكثر")
     salt = secrets.token_bytes(16)
     with locked("panel"):
-        c = read_json(PANEL_CFG, {})
-        c.update(salt=salt.hex(), hash=pw_hash(password, salt).hex(), sessions={})
+        c = door_file()
+        c.update(salt=salt.hex(), hash=pw_hash(password, salt).hex())
+        end_all(c)
+        if reset:
+            c.pop("totp", None)
+            c.pop("keys", None)
+        write_json(PANEL_CFG, c)
+
+
+def sign_out_all():
+    with locked("panel"):
+        c = door_file()
+        end_all(c)
         write_json(PANEL_CFG, c)
 
 
@@ -4948,6 +4980,7 @@ class PanelState:
         self.jobs = OrderedDict()
         self.fails = OrderedDict()  # {address: [wrong attempts, may try again at]}
         self.recent = []            # when the last wrong attempts happened, from anywhere
+        self.salt = None            # of the password the two above were counted against
         self.cache = {}
         self.files = {}
         self.also = ""
@@ -4963,8 +4996,17 @@ class PanelState:
             write_json(PANEL_CFG, c)
         return token
 
+    def follow_password(self):
+        """Waits and counts end with the password they were counted against, which another process may have changed."""
+        salt = read_json(PANEL_CFG, {}).get("salt")
+        if salt != self.salt:
+            self.salt = salt
+            self.fails.clear()
+            self.recent.clear()
+
     def may_try(self, ip):
         """How many seconds this visitor has to wait before another password."""
+        self.follow_password()
         now = time.time()
         wait = self.fails.get(ip, [0, 0])[1] - now
         self.recent = [t for t in self.recent if t > now - 3600]
@@ -5990,6 +6032,7 @@ def cmd_setup():
             print("\nThis system has no package for GitHub's gh tool. How to add it: https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n")
     if not shutil.which(claude_name()) and shutil.which("curl") and ask_yes("Install Claude Code with Anthropic's installer now?"):
         subprocess.call(["bash", "-c", "curl -fsSL https://claude.ai/install.sh | bash"])
+    door_file()  # stop here: the question below would be asked for ever
     if not panel_ready() or not ask_yes("The panel already has a password. Keep it?"):
         while True:
             a = getpass.getpass("Choose a password for the web panel (8+ characters): ")
@@ -6115,6 +6158,32 @@ def restart_panel():
     raise Err("The panel did not start on port %d.\n%s" % (PORT, "\n".join(tail)))
 
 
+def ask_password():
+    x = getpass.getpass("New panel password (8+ characters): ")
+    if x != getpass.getpass("Again: "):
+        raise Err("They differ")
+    return x
+
+
+BROWSER_STAYS = "Run `ws web restart` to close an open Browser screen."
+
+
+def cmd_door(action):
+    """`ws web passwd|reset|signout`: who gets into the panel, changed from a terminal."""
+    if action == "signout":
+        sign_out_all()
+        print("Every device is signed out of the panel. The password, Face ID and the code from an app are as they were.")
+        print(BROWSER_STAYS)
+        return
+    set_password(ask_password(), reset=action == "reset")
+    if action == "passwd":
+        print("Saved. Everyone is signed out of the panel.")
+        return
+    print("Saved. Face ID and fingerprint keys and the code from an app are removed, and every device is signed out.\n"
+          "The panel now opens with the new password alone, until you add Face ID and the code again in Settings.")
+    print(BROWSER_STAYS)
+
+
 def cmd_account(a):
     if a.action == "ls":
         for s in api_accounts():
@@ -6158,6 +6227,8 @@ HELP = """ws %s - every project gets a folder, a tmux session and Claude Code, w
   ws autostart on|off              start after a reboot + check every 5 minutes
   ws domain <panel.example.com>    open the panel at an https address of your own (ws domain off: take it off again)
   ws web restart|passwd            restart the panel, or change its password
+  ws web reset                     locked out: a new password, and Face ID and the code from an app are removed
+  ws web signout                   sign every device out of the panel
   ws chrome up|stop                the shared browser
   ws doctor                        check the server
   ws uninstall                     take the panel off this server; your projects stay
@@ -6214,7 +6285,7 @@ def main(argv=None):
     x.add_argument("--allow-public", action="store_true")
     sub.add_parser("watch")
     sub.add_parser("autostart").add_argument("state", nargs="?", choices=["on", "off", "status"], default="status")
-    sub.add_parser("web").add_argument("action", nargs="?", choices=["passwd", "restart"])
+    sub.add_parser("web").add_argument("action", nargs="?", choices=["passwd", "reset", "signout", "restart"])
     sub.add_parser("domain").add_argument("name", nargs="?", default="")
     sub.add_parser("chrome").add_argument("action", choices=["up", "stop"])
     sub.add_parser("doctor")
@@ -6299,12 +6370,8 @@ def main(argv=None):
             autostart_set(a.state == "on")
         print("autostart is %s" % ("on" if CRON_TAG.encode() in cron_table() else "off"))  # says why when it cannot tell
     elif a.cmd == "web":
-        if a.action == "passwd":
-            x = getpass.getpass("New panel password (8+ characters): ")
-            if x != getpass.getpass("Again: "):
-                raise Err("They differ")
-            set_password(x)
-            print("Saved. Everyone is signed out of the panel.")
+        if a.action in ("passwd", "reset", "signout"):
+            cmd_door(a.action)
         elif a.action == "restart":
             restart_panel()
             print("panel restarted on port %d" % PORT)
