@@ -1,8 +1,9 @@
 import { useEffect, useState } from "preact/hooks";
-import { acctName, act, ar, clock, closeSheet, count, homeApp, keep, L, openSheet, post, refresh, session, setLang, setTheme, store, titleOf, toast, useLoad, useStats, useStore } from "../lib.js";
+import { acctName, act, ago, ar, clock, closeSheet, confirmBox, count, day, homeApp, keep, L, openSheet, post, refresh, session, setLang, setTheme, store, titleOf, toast, useLoad, useStats, useStore } from "../lib.js";
 import { Bar, Btn, Empty, Field, Icon, IconBtn, menu, Pick, Problem, Wait } from "../parts.jsx";
 import { Gauge } from "../chart.jsx";
 import { answered, mayOffer, noted, outcome, settles } from "../offer.js";
+import { keyLine, lastUse, thisServer, wayIn } from "../devices.js";
 import { ghLogin, helper } from "./newproject.jsx";
 export const login = async (label, done) => helper(await act("account.login", { label }), acctName(label), { wide: true, note: L("Open the link, approve, then paste the code here.", "افتح الرابط، وافق من حسابك، وبعدين الصق الكود هون."), after: () => { refresh(); if (done) done({ fresh: 1 }); } });
 export function Looks() {
@@ -32,13 +33,43 @@ function Github() { const { data, load } = useLoad("/api/setup"), g = data?.gh; 
 function Door() {
   const { data: d, load } = useLoad("/api/door");
   if (!d) return <section><h3>{L("Getting in", "الدخول")}</h3><Wait /></section>;
-  const can = canPasskey();
-  return <section><h3>{L("Getting in", "الدخول")}</h3>
-    <div class="flatrow"><span><b>{L("Face or fingerprint", "البصمة أو Face ID")}</b><small>{d.keys.length ? d.keys.map((k) => k.name).join(L(", ", "، ")) : L("Open the panel without typing a password", "بتفتح اللوحة بدون ما تكتب كلمة سر")}</small></span>{d.keys.length > 0 && <IconBtn icon="dots-three" label={L("Options", "خيارات")} onClick={() => menu(L("Face or fingerprint", "البصمة أو Face ID"), d.keys.map((k) => ({ t: L("Remove ", "شيل ") + k.name, icon: "trash", danger: true, go: async () => { await act("passkey.rm", { id: k.id }); load(); } })))} />}<Btn class="small" kind={d.keys.length ? "" : "main"} disabled={!can && !window.WS_DEMO} onClick={async () => { if ((await addPasskey()) === "added") load(); }}>{L("Add", "ضيف")}</Btn></div>
+  const can = canPasskey(), here = d.keys.filter((k) => k.here);
+  return <><section><h3>{L("Getting in", "الدخول")}</h3>
+    <div class="flatrow"><span><b>{L("Face or fingerprint", "البصمة أو Face ID")}</b><small>{here.length ? here.map((k) => k.name).join(L(", ", "، ")) : L("Open the panel without typing a password", "بتفتح اللوحة بدون ما تكتب كلمة سر")}</small></span>{d.keys.length > 0 && <IconBtn icon="dots-three" label={L("Options", "خيارات")} onClick={() => menu(L("Face or fingerprint", "البصمة أو Face ID"), d.keys.map((k) => ({ t: L("Remove ", "شيل ") + k.name, d: keyLine(k, L, day), icon: "trash", danger: true, go: async () => { await act("passkey.rm", { id: k.id }); load(); } })))} />}<Btn class="small" kind={here.length ? "" : "main"} disabled={!can && !window.WS_DEMO} onClick={async () => { if ((await addPasskey()) === "added") load(); }}>{L("Add", "ضيف")}</Btn></div>
     {!can && !window.WS_DEMO && <p class="say small">{L("Works once the panel opens from an https address with a name.", "بتشتغل لما اللوحة تنفتح من عنوان https باسم.")}</p>}
     <div class="flatrow"><span><b>{L("Code from an app", "كود من تطبيق")}</b><small>{d.totp ? L("On: asked after the password", "شغّال: بينطلب بعد كلمة السر") : L("A second step after the password", "خطوة ثانية بعد كلمة السر")}</small></span><Btn class="small" onClick={() => (d.totp ? act("totp.off", {}, L("Turned off", "انطفى")).then(load) : openSheet({ title: L("Code from an app", "كود من تطبيق"), body: <Totp done={load} /> }))}>{d.totp ? L("Turn off", "طفّيه") : L("Set up", "جهّزه")}</Btn></div>
     <div class="flatrow"><span><b>{L("Password", "كلمة السر")}</b><small>{L("Changing it signs out every device", "تغييرها بيطلّع كل الأجهزة")}</small></span><Btn class="small" onClick={() => openSheet({ title: L("Change password", "غيّر كلمة السر"), body: <Password /> })}>{L("Change", "غيّرها")}</Btn></div>
-    <div class="flatrow"><span><b>{L("Address", "العنوان")}</b><small dir="ltr">{d.url || location.origin}</small></span><Btn class="small" onClick={() => openSheet({ title: L("Your own address", "عنوان خاص فيك"), body: <Address d={d} /> })}>{L("Change", "غيّره")}</Btn></div></section>;
+    <div class="flatrow"><span><b>{L("Address", "العنوان")}</b><small dir="ltr">{d.url || location.origin}</small></span><Btn class="small" onClick={() => openSheet({ title: L("Your own address", "عنوان خاص فيك"), body: <Address d={d} /> })}>{L("Change", "غيّره")}</Btn></div></section><Devices list={d.devices} load={load} /></>;
+}
+async function endDevices(params, load) {
+  try {
+    await post("/api/do", params);
+    toast(L("Signed out", "طلع"));
+  } catch (e) {
+    // a 401 has shown the sign-in form already
+    if (e.status !== 401) toast(e.offline ? L("Could not sign out. Try again.", "ما قدرت أطلّعك. جرّب مرة ثانية.") : e.message, true);
+  }
+  load();
+}
+async function endOthers(load) {
+  const ok = await confirmBox({ title: L("Sign out all the others", "طلّع كل الأجهزة الثانية"), text: L("Every device but this one will have to sign in again.", "كل الأجهزة غير هالجهاز لازم تدخل من جديد."), yes: L("Sign them out", "طلّعهم"), danger: true });
+  if (ok) await endDevices({ op: "device.end_others" }, load);
+}
+function Devices({ list, load }) {
+  return <section><h3>{L("Signed-in devices", "الأجهزة الداخلة")}</h3>
+    <p class="say small">{L("A device stays signed in while you use it. After 30 days without use, or 90 days in all, it asks you to sign in again.", "الجهاز بيضل داخل طول ما بتستخدمه. بعد 30 يوم بدون استخدام، أو 90 يوم بالمجموع، بيطلب منك تدخل من جديد.")}</p>
+    <ul class="rowsl">{list.map((x) => <Device key={x.id} x={x} load={load} />)}</ul>
+    {list.length > 1 && <Btn icon="sign-out" onClick={() => endOthers(load)}>{L("Sign out all the others", "طلّع كل الأجهزة الثانية")}</Btn>}</section>;
+}
+function Device({ x, load }) {
+  const name = x.old ? L("Signed in before the update", "داخل من قبل التحديث") : x.name ? <bdi dir="ltr">{x.name}</bdi> : L("Unknown device", "جهاز مش معروف");
+  return <li class="flat"><span><b>{name}{x.me && <em>{L("This device", "هالجهاز")}</em>}{x.app && <em>{L("home screen", "الشاشة الرئيسية")}</em>}</b><DeviceFacts x={x} /></span>
+    {!x.me && <Btn class="small" onClick={() => endDevices({ op: "device.end", id: x.id }, load)}>{L("Sign out", "طلّعه")}</Btn>}</li>;
+}
+function DeviceFacts({ x }) {
+  if (x.old) return <small>{L(`Out by ${day(x.ends)}.`, `بيطلع يوم ${day(x.ends)}.`)}</small>;
+  return <><small>{wayIn(x.how, L)}{!x.me && ". " + lastUse(x.used, Date.now() / 1000, L, ago)}</small>
+    <small>{L(`In since ${day(x.at)}.`, `داخل من ${day(x.at)}.`)} {thisServer(x.ip) ? L("this server", "السيرفر نفسه") : <bdi dir="ltr">{x.ip}</bdi>}</small></>;
 }
 const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""), un64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const canPasskey = () => !!window.PublicKeyCredential && window.isSecureContext && !/^[\d.:[\]]+$/.test(location.hostname);
