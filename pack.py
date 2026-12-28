@@ -13,5 +13,5 @@ def data(n):
 body = "# The web panel, built from src/ui (Preact, CodeMirror and Phosphor Icons, MIT; Geist and IBM Plex Sans Arabic, SIL OFL 1.1).\nASSETS.update({\n" + "".join(
     '    "%s": "%s",\n' % (n, base64.b64encode(data(n)).decode()) for n in names) + "})\n"
 s = open(S, encoding="utf-8").read(); assert s.count("# @@ASSETS@@\n") == 1
-out = D + "ws.py"; open(out, "w", encoding="utf-8").write(s.replace("# @@ASSETS@@\n", body)); os.chmod(out, 0o755)
+out = D + "ws.py"; open(out, "w", encoding="utf-8", newline="\n").write(s.replace("# @@ASSETS@@\n", body)); os.chmod(out, 0o755)
 print("dist/ws.py %d KB" % (os.path.getsize(out) // 1024))

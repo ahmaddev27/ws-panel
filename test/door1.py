@@ -1,5 +1,5 @@
 import sys; sys.path.insert(0, "/home/claude/ws/test/rig"); import guard
-import time, subprocess, base64, hashlib, json, shutil
+import time, subprocess, base64, hashlib, hmac, json, shutil, struct
 from playwright.sync_api import sync_playwright
 U = "https://panel.livesite.test/"; ok = bad = 0
 spki = base64.b64encode(hashlib.sha256(subprocess.run("openssl x509 -in /etc/letsencrypt/live/panel.livesite.test/fullchain.pem -pubkey -noout | openssl pkey -pubin -outform der", shell=True, capture_output=True).stdout).digest()).decode()
@@ -27,7 +27,17 @@ with sync_playwright() as pw:
     # a forged signature: same device id, someone else's key
     t("a changed signature is refused", lambda: p.evaluate("""async () => { const b = (x) => btoa(String.fromCharCode(...new Uint8Array(x))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,''), un = (s) => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), (c) => c.charCodeAt(0)), H = {'X-WS':'1','Content-Type':'application/json'}; const o = await (await fetch('/api/passkey',{method:'POST',headers:H,body:'{}'})).json(); const c = await navigator.credentials.get({publicKey:{challenge:un(o.challenge),rpId:o.rp,allowCredentials:o.ids.map((id)=>({type:'public-key',id:un(id)})),userVerification:'required'}}); const sig = new Uint8Array(c.response.signature); sig[sig.length-3]^=1; const k = {id:c.id,client:b(c.response.clientDataJSON),auth:b(c.response.authenticatorData),sig:b(sig)}; const r1 = (await fetch('/api/login',{method:'POST',headers:H,body:JSON.stringify({key:k})})).status; k.sig=b(c.response.signature); const r2 = (await fetch('/api/login',{method:'POST',headers:H,body:JSON.stringify({key:k})})).status; return r1+','+r2; }""") == "403,403")  # the second one has the right signature but its number was already used
     t("and the right one still works", lambda: (p.reload(), p.get_by_role("button", name="Open with Face ID").tap(), p.get_by_text("Overview").first.wait_for())[-1] is None)
-    t("alert about a bare password is gone", lambda: p.get_by_text("only a password").count() == 0)
+    warning, row = p.get_by_text("password alone still opens"), p.locator(".flatrow", has_text="Code from an app")
+    t("a passkey does not end the warning about the password", lambda: (p.goto(U + "#//overview"), warning.first.wait_for())[-1] is None)
+    def code_on():
+        p.goto(U + "#//settings"); row.get_by_role("button", name="Set up").tap()
+        key = base64.b32decode(p.locator("code").inner_text().replace(" ", ""))
+        h = hmac.new(key, struct.pack(">Q", int(time.time() // 30)), hashlib.sha1).digest()
+        p.get_by_label("Six digits").fill("%06d" % ((struct.unpack(">I", h[h[-1] & 15:][:4])[0] & 0x7fffffff) % 10 ** 6))
+        p.get_by_role("button", name="Turn on").tap(); p.get_by_role("button", name="I saved them").tap(); p.goto(U + "#//overview")
+        warning.first.wait_for(state="hidden", timeout=10000)
+    t("the warning goes once the code from an app is on", code_on)
+    t("and is back once it is off", lambda: (p.goto(U + "#//settings"), row.get_by_role("button", name="Turn off").tap(), p.goto(U + "#//overview"), warning.first.wait_for(timeout=10000))[-1] is None)
     # the shared browser through nginx: a WebSocket
     p.goto(U + "#//chrome"); time.sleep(1.5); t("WebSocket passes through nginx", lambda: p.get_by_text("The browser is closed").count() == 1 or p.locator("canvas:visible").count() == 1); p.screenshot(path="/tmp/pk-chrome.png")
     t("chrome opens there", lambda: (p.get_by_role("button", name="Open it").tap(), p.locator("canvas:visible").wait_for(timeout=40000))[-1] is None)

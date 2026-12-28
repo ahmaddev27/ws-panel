@@ -20,7 +20,7 @@ function Login() {
   return <main class="login"><form onSubmit={enter}><h1>{L("Workspace", "مساحة الشغل")}</h1>
     {face && <><Btn kind="main" icon="fingerprint" busy={busy} onClick={touchIt}>{L("Open with Face ID or fingerprint", "افتح بالبصمة أو Face ID")}</Btn><p class="or">{L("or", "أو")}</p></>}
     <Field label={L("Password", "كلمة السر")}><input type="password" dir="ltr" autocomplete="current-password" autofocus={!face} value={pw} onInput={(e) => setPw(e.currentTarget.value)} aria-invalid={!!err} aria-describedby="lerr" /></Field>
-    {ask && <Field label={L("Code from your app", "الكود من تطبيقك")} hint={L("Lost your phone? Type one of the codes you saved.", "ضاع هاتفك؟ اكتب واحد من الأكواد اللي حفظتها.")}><input dir="ltr" autocapitalize="off" autocomplete="one-time-code" autofocus value={code} onInput={(e) => setCode(e.currentTarget.value.trim())} /></Field>}
+    {ask && <Field label={L("Code from your app", "الكود من تطبيقك")} hint={L("Lost your phone? Type one of the codes you saved. No codes left? On the server run: ws web reset", "ضاع هاتفك؟ اكتب واحد من الأكواد اللي حفظتها. ما ضل معك أكواد؟ شغّل على السيرفر: ws web reset")}><input dir="ltr" autocapitalize="off" autocomplete="one-time-code" autofocus value={code} onInput={(e) => setCode(e.currentTarget.value.trim())} /></Field>}
     <p id="lerr" class="err" aria-live="polite">{err}</p><Btn type="submit" kind={face ? "" : "main"} busy={busy} disabled={!pw || (ask && !code)}>{L("Sign in", "ادخل")}</Btn>
     <button type="button" class="linkish" onClick={openLooks}>{L("العربية", "English")}</button></form></main>;
 }

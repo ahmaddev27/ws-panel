@@ -1,0 +1,526 @@
+#!/usr/bin/env python3
+"""Sign-in: the way back in over SSH, what a signed-out device loses, and the warning about the password.
+
+Safe anywhere: everything is in a temp folder, the panel's request handler runs inside this check on a free port of
+127.0.0.1, and the installed panel, tmux and Chrome are not touched. Run it as `python3 checks/signin.py`. It needs a
+POSIX system.
+"""
+import contextlib
+import http.client
+import importlib.util
+import json
+import os
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parent.parent / "src" / "ws.py"
+
+# The command line in a process of its own, as over SSH: the panel's memory is out of its reach.
+CLI = """
+import getpass, json, runpy, sys
+answers = iter(json.loads(sys.argv[1]))
+getpass.getpass = lambda prompt="": next(answers)
+sys.argv = [sys.argv[2]] + sys.argv[3:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+tmp = Path(tempfile.mkdtemp(prefix="ws-check-"))
+os.environ.update(HOME=str(tmp), WS_HOME=str(tmp / "ws"), WS_ROOT=str(tmp / "projects"), WS_IP="192.0.2.1")
+spec = importlib.util.spec_from_file_location("ws", str(SRC))
+ws = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ws)
+
+failed = []
+
+
+def ok(name, cond):
+    print("%s %s" % ("ok " if cond else "!! ", name))
+    if not cond:
+        failed.append(name)
+
+
+def cli(*argv, answers=(), **env):
+    r = subprocess.run([sys.executable, "-c", CLI, json.dumps(list(answers)), str(SRC)] + list(argv),
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120, env=dict(os.environ, **env))
+    return r.returncode, r.stdout + r.stderr
+
+
+def door():
+    return ws.read_json(ws.PANEL_CFG, {})
+
+
+def request(method, path, body=None, cookie=""):
+    """(status, the answer, the cookie that was set)"""
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+    c.request(method, path, None if body is None else json.dumps(body), {"X-WS": "1", "Cookie": cookie})
+    r = c.getresponse()
+    data = json.loads(r.read().decode("utf-8") or "{}")
+    c.close()
+    return r.status, data, (r.getheader("Set-Cookie") or "").split(";")[0]
+
+
+def login(password, **more):
+    return request("POST", "/api/login", dict(more, password=password))
+
+
+def alive(cookie):
+    return request("GET", "/api/door", cookie=cookie)[0]
+
+
+OTHERS = {"url": "https://panel.example.com", "port": 8787, "also": "", "seen": {"192.0.2.7": 1}, "user": "u1"}
+
+
+def seed(password):
+    """A panel with every way in, two signed-in devices and the settings a reset has to keep."""
+    ws.home_dir()
+    ws.write_json(ws.PANEL_CFG, dict(OTHERS, keys=[{"id": "k", "name": "Phone", "rp": "panel.example.com"}],
+                                     totp={"secret": "A" * 32, "last": 0, "codes": []}))
+    ws.set_password(password)
+    c = door()
+    c.update(sessions={"a": 2e9, "b": 2e9}, devices={"a": {}})
+    ws.write_json(ws.PANEL_CFG, c)
+
+
+def ways(c):
+    return {k: c.get(k) for k in ("salt", "hash", "keys", "totp")}
+
+
+# ---- reset, on the file
+seed("first-password")
+before = door()
+code, out = cli("web", "reset", answers=["second-password"] * 2)
+c = door()
+ok("reset: succeeds and says what it did", code == 0 and "removed" in out and "signed out" in out)
+ok("reset: keys, the code, sessions and devices are gone", not any(c.get(k) for k in ("keys", "totp", "sessions", "devices")))
+ok("reset: address, port, listening, seen and user are unchanged", {k: c[k] for k in OTHERS} == OTHERS)
+ok("reset: the new password, and only it", ws.check_password("second-password") and not ws.check_password("first-password"))
+ok("reset: the file is still 0600", stat.S_IMODE(ws.PANEL_CFG.stat().st_mode) == 0o600)
+
+seed("first-password")
+before = ws.PANEL_CFG.read_bytes()
+code, out = cli("web", "reset", answers=["second-password", "another-password"])
+ok("reset: two different passwords change nothing", code == 1 and "differ" in out and ws.PANEL_CFG.read_bytes() == before)
+code, out = cli("web", "reset", answers=["short"] * 2)
+ok("reset: a short password changes nothing", code == 1 and ws.PANEL_CFG.read_bytes() == before)
+
+code, out = cli("web", "passwd", answers=["second-password"] * 2)
+c = door()
+ok("passwd: keys and the code stay", code == 0 and c["keys"] == json.loads(before)["keys"] and c["totp"])
+ok("passwd: sessions and device records are gone", not c.get("sessions") and "devices" not in c)
+
+# ---- signout, on the file
+seed("first-password")
+before = door()
+code, out = cli("web", "signout")
+ok("signout: succeeds and says so", code == 0 and "signed out" in out)
+ok("signout: every session and device record is gone", not door().get("sessions") and "devices" not in door())
+ok("signout: password, keys and the code are unchanged", ways(door()) == ways(before) and {k: door()[k] for k in OTHERS} == OTHERS)
+
+# ---- a file that does not parse is left alone
+for label, torn in (("torn", b'{"url": "https://panel.example.com", "po'), ("empty", b""), ("not an object", b"[]")):
+    for argv in (["web", "reset"], ["web", "passwd"], ["web", "signout"]):
+        ws.PANEL_CFG.write_bytes(torn)
+        code, out = cli(*argv, answers=["second-password"] * 2)
+        ok("%s file, ws %s: stops with the message, file as it was" % (label, " ".join(argv)),
+           code == 1 and "does not parse" in out and "Traceback" not in out and ws.PANEL_CFG.read_bytes() == torn)
+try:
+    ws.set_password("second-password")
+    said = None
+except ws.Err as e:
+    said = e
+ok("torn file: the page hears it in both languages", said is not None and said.ar != str(said))
+ws.PANEL_CFG.unlink()
+ws.set_password("first-password")
+ok("no file yet: a password makes one", ws.check_password("first-password"))
+
+
+# ---- a command run where there is no panel, or as someone else
+def refusal(fn, *args, **kw):
+    try:
+        fn(*args, **kw)
+    except ws.Err as e:
+        return e
+
+
+nowhere = tmp / "nowhere"
+for argv in (["web", "reset"], ["web", "signout"]):
+    code, out = cli(*argv, answers=["second-password"] * 2, WS_HOME=str(nowhere))
+    ok("no panel, ws %s: refused, nothing made" % " ".join(argv), code == 1 and "ws setup" in out and not nowhere.exists())
+ws.PANEL_CFG.write_bytes(b'{"url": "https://panel.example.com"}')
+for argv in (["web", "reset"], ["web", "signout"]):
+    code, out = cli(*argv, answers=["second-password"] * 2)
+    ok("no password set, ws %s: refused, file as it was" % " ".join(argv),
+       code == 1 and "ws setup" in out and ws.PANEL_CFG.read_bytes() == b'{"url": "https://panel.example.com"}')
+
+seed("first-password")
+before = ws.PANEL_CFG.read_bytes()
+
+
+def never_asked(prompt=""):
+    raise AssertionError("asked for a password")
+
+
+real_uid, real_getpass = os.geteuid, ws.getpass.getpass
+os.geteuid, ws.getpass.getpass = lambda: real_uid() + 1, never_asked
+for action in ("reset", "passwd", "signout"):
+    e = refusal(ws.cmd_door, action)
+    ok("another user's panel, %s: refused before any question, in both languages, file as it was" % action,
+       e is not None and "belongs to the user" in str(e) and e.ar != str(e) and ws.PANEL_CFG.read_bytes() == before)
+ok("another user's panel: the password function refuses too", refusal(ws.set_password, "second-password") is not None)
+os.geteuid, ws.getpass.getpass = real_uid, real_getpass
+
+
+def denied(path, *args, **kw):
+    if str(path) == str(ws.PANEL_CFG):
+        raise PermissionError(13, "Permission denied")
+    return open(path, *args, **kw)
+
+
+ws.open = denied
+for name, e in (("signout", refusal(ws.sign_out_all)), ("password", refusal(ws.set_password, "second-password"))):
+    ok("unreadable file, %s: says it cannot be read" % name, e is not None and "cannot be read" in str(e) and "parse" not in str(e))
+del ws.open
+ok("unreadable file: left as it was", ws.PANEL_CFG.read_bytes() == before)
+ws.PANEL_CFG.unlink()
+ws.set_password("first-password")
+
+
+# ---- the running panel
+class Server(ws.http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # a client of this check that hung up
+            super().handle_error(request, client_address)
+
+
+srv = Server(("127.0.0.1", 0), ws.Handler)
+port = srv.server_port
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+status, _, old = login("first-password")
+ok("panel: signs in", status == 200 and alive(old) == 200)
+for _ in range(6):
+    status = login("wrong-password")[0]
+ok("panel: six wrong passwords make this address wait", status == 429 and login("first-password")[0] == 429)
+
+c = door()
+c["totp"] = {"secret": "A" * 32, "last": 0, "codes": []}
+ws.write_json(ws.PANEL_CFG, c)
+cli("web", "reset", answers=["second-password"] * 2)
+ok("after reset: the old cookie gets 401", alive(old) == 401)
+status, _, new = login("second-password")
+ok("after reset: the new password signs in at once, without a code, no restart", status == 200 and alive(new) == 200)
+
+for _ in range(5):
+    login("wrong-password")
+ok("after reset: wrong passwords count again", login("second-password")[0] == 429)
+cli("web", "passwd", answers=["third-password"] * 2)
+status, _, new = login("third-password")
+ok("after passwd: the wait is over too", status == 200)
+
+cli("web", "signout")
+ok("after signout: the cookie gets 401", alive(new) == 401)
+status, _, new = login("third-password")
+ok("after signout: the same password signs in", status == 200 and alive(new) == 200)
+
+
+# ---- a session is made only if what was checked is still in the file: each change is made right after the check
+@contextlib.contextmanager
+def meanwhile(name, change):
+    real = getattr(ws, name)
+
+    def then(*args):
+        result = real(*args)
+        change()
+        return result
+
+    setattr(ws, name, then)
+    try:
+        yield
+    finally:
+        setattr(ws, name, real)
+
+
+def refused(answer):
+    status, data, cookie = answer
+    return status == 403 and data == {"error": str(ws.NOT_YOU)} and not cookie and not door().get("sessions")
+
+
+with meanwhile("check_password", lambda: cli("web", "signout")):
+    ok("meanwhile signout: no session", refused(login("third-password")))
+with meanwhile("check_password", lambda: cli("web", "passwd", answers=["fourth-password"] * 2)):
+    ok("meanwhile passwd: no session", refused(login("third-password")))
+with meanwhile("check_password", lambda: cli("web", "reset", answers=["third-password"] * 2)):
+    ok("meanwhile reset: no session", refused(login("fourth-password")))
+
+c = door()
+c["totp"] = {"secret": "A" * 32, "last": 0, "codes": [ws.token_id("aaaa-bbbb"), ws.token_id("cccc-dddd")]}
+ws.write_json(ws.PANEL_CFG, c)
+with meanwhile("second_ok", lambda: cli("web", "signout")):
+    ok("meanwhile signout, after the code: no session", refused(login("third-password", code="aaaa-bbbb")))
+status, _, new = login("third-password", code="cccc-dddd")
+ok("after those: a normal sign-in works, and no wait was counted", status == 200 and alive(new) == 200 and not ws.P.fails)
+
+# a passkey, with a stand-in for the check of its signature
+c = door()
+c.pop("totp")
+ws.write_json(ws.PANEL_CFG, dict(c, keys=[{"id": "k", "name": "Phone", "rp": "panel.example.com"}]))
+real_passkey, ws.passkey_ok = ws.passkey_ok, lambda host, d: "k"
+status, _, new = request("POST", "/api/login", {"key": {"id": "k"}})
+ok("passkey: signs in", status == 200 and alive(new) == 200)
+ws.sign_out_all()
+with meanwhile("passkey_ok", ws.sign_out_all):
+    ok("passkey, meanwhile signout: no session", refused(request("POST", "/api/login", {"key": {"id": "k"}})))
+with meanwhile("passkey_ok", lambda: cli("web", "reset", answers=["third-password"] * 2)):
+    ok("passkey, meanwhile reset: no session", refused(request("POST", "/api/login", {"key": {"id": "k"}})))
+ws.passkey_ok = real_passkey
+proof = {"ended": door()["ended"], "key": "gone"}
+ok("passkey: no session for a key that is not in the file", ws.P.new_session(proof) == "" and not door().get("sessions"))
+
+
+# ---- a request is done only if its session is still there once the body is in
+def held(path, body, cookie, change):
+    """The status of a POST whose body is sent only after the panel let it in and `change` was made."""
+    let_in, real = threading.Event(), ws.Handler.authed
+
+    def authed(handler):
+        result = real(handler)
+        let_in.set()
+        return result
+
+    ws.Handler.authed = authed
+    s = socket.create_connection(("127.0.0.1", port), timeout=30)
+    s.sendall(("POST %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-WS: 1\r\nCookie: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
+               % (path, port, cookie, len(body))).encode())
+    let_in.wait(30)
+    ws.Handler.authed = real
+    change()
+    s.sendall(body)
+    status = int(s.makefile("rb").readline().split()[1])
+    s.close()
+    return status
+
+
+def emptied(folder):
+    """The part file goes just after the answer, so look until it has."""
+    end = time.time() + 30
+    while time.time() < end and os.listdir(str(folder)):
+        time.sleep(0.05)
+    return not os.listdir(str(folder))
+
+
+def tasks():
+    return [t["t"] for t in ws.cfg("shop")["tasks"]]
+
+
+(tmp / "projects" / "shop").mkdir(parents=True)
+drop = tmp / "drop"
+drop.mkdir()
+upload = "/api/upload?n=note.txt&dir=" + ws.urllib.parse.quote(drop.as_posix()[len(drop.drive):])
+
+
+def add(text):
+    return json.dumps({"op": "task.add", "p": "shop", "t": text}).encode()
+
+
+cookie = login("third-password")[2]
+ok("body: a request that stays signed in is done", held("/api/do", add("kept"), cookie, lambda: None) == 200 and tasks() == ["kept"])
+ok("upload: a session that stays gets the file", held(upload, b"hello", cookie, lambda: None) == 200 and os.listdir(str(drop)) == ["note.txt"])
+os.unlink(str(drop / "note.txt"))
+ok("body: signed out before it arrived: 401, nothing done",
+   held("/api/do", add("late"), cookie, lambda: cli("web", "signout")) == 401 and tasks() == ["kept"])
+cookie = login("third-password")[2]
+ok("upload: signed out before it arrived: 401, no file and no part of one",
+   held(upload, b"hello", cookie, lambda: cli("web", "signout")) == 401 and emptied(drop))
+
+
+# ---- a read that fails says nothing about the password
+saved = ws.PANEL_CFG.read_bytes()
+ws.P.follow_password()
+ws.P.fails["192.0.2.9"] = [7, time.time() + 600]
+ws.PANEL_CFG.write_bytes(b"")
+ws.P.follow_password()
+ok("waits: kept when the file cannot be read", "192.0.2.9" in ws.P.fails)
+ws.PANEL_CFG.write_bytes(saved)
+ws.P.follow_password()
+ok("waits: kept when the same password is read again", "192.0.2.9" in ws.P.fails)
+ws.set_password("third-password")
+ws.P.follow_password()
+ok("waits: lifted by a new one", not ws.P.fails)
+
+
+# ---- the Browser screen: the real WebSocket, without the thread that draws Chrome
+def browser(cookie):
+    """An open Browser screen: its socket, after the upgrade."""
+    s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    s.sendall(("GET /api/chrome/ws HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nOrigin: http://127.0.0.1:%d\r\nUpgrade: websocket\r\n"
+               "Connection: Upgrade\r\nSec-WebSocket-Key: c2lnbmluLWNoZWNrLWtleQ==\r\nCookie: %s\r\n\r\n" % (port, port, cookie)).encode())
+    head = b""
+    while b"\r\n\r\n" not in head:
+        head += s.recv(1) or b"\r\n\r\n"
+    return s if head.startswith(b"HTTP/1.1 101") else None
+
+
+def closed(s, within):
+    s.settimeout(within)
+    try:
+        return s.recv(100) == b""
+    except socket.timeout:
+        return False
+    except OSError:
+        return True
+
+
+def signed_in():
+    cookie = login("third-password")[2]
+    return cookie, browser(cookie)
+
+
+ws.Viewer.watch = lambda self: None
+ok("browser: the session is looked at often enough to close within 15 seconds", ws.SESSION_CHECK <= 10)
+ws.SESSION_CHECK = 0.2
+
+(one, s1), (two, s2) = signed_in(), signed_in()
+before = ws.PANEL_CFG.stat().st_mtime_ns, door()["sessions"]
+ok("browser: a live session keeps its screen", s1 is not None and not closed(s1, 1.5) and not closed(s2, 0.1))
+ok("browser: looking at the session does not renew it", (ws.PANEL_CFG.stat().st_mtime_ns, door()["sessions"]) == before)
+
+cli("web", "signout")
+ok("browser: ws web signout closes every screen", closed(s1, 20) and closed(s2, 20))
+ok("browser: a signed-out cookie cannot open one", browser(one) is None)
+
+(one, s1), (two, s2) = signed_in(), signed_in()
+request("POST", "/api/logout", {}, cookie=one)
+ok("browser: Sign out closes that device's screen only", closed(s1, 20) and not closed(s2, 1))
+
+one, s1 = signed_in()
+status = request("POST", "/api/do", {"op": "password", "old": "third-password", "new": "third-password"}, cookie=two)[0]
+ok("browser: a password change from another device closes the screen", status == 200 and closed(s1, 20) and closed(s2, 20))
+
+one, s1 = signed_in()
+c = door()
+c["sessions"][ws.token_id(one.split("=", 1)[1])] = time.time() - 1
+ws.write_json(ws.PANEL_CFG, c)
+ok("browser: a session that ran out closes its screen", closed(s1, 20))
+
+
+# ---- the warning: one pass of the watch, with stand-ins for what it reads from the machine
+ws.panel_up = lambda *a: False
+ws.win_map, ws.capture_many, ws.servers = dict, lambda panes: {}, list
+ws.sys_info = lambda: {"disk_free": 9, "disk_total": 10, "mem_free": 9, "mem_total": 10}
+ws.claude_name = lambda: "ws-check-no-claude"
+PASSKEY = [{"id": "k", "name": "Phone", "rp": "panel.example.com"}]
+
+
+def warning():
+    return next((p for p in ws.read_json(ws.WATCH, {}).get("problems", []) if p["kind"] == "door"), None)
+
+
+def set_door(url="https://panel.example.com", **ways_in):
+    c = door()
+    c.pop("totp", None)
+    c.pop("keys", None)
+    ws.write_json(ws.PANEL_CFG, dict(c, url=url, **ways_in))
+
+
+def looked(**kw):
+    set_door(**kw)
+    ws.watch_pass()
+    return warning()
+
+
+def follows(there):
+    end = time.time() + 30
+    while time.time() < end and bool(warning()) != there:
+        time.sleep(0.05)
+    return bool(warning()) == there
+
+
+w = looked(keys=PASSKEY)
+ok("warning: a public address and a passkey but no code", w is not None and w["en"] == "The password alone still opens your panel. Turn on the code from an app.")
+ok("warning: in Arabic too", w is not None and w["ar"] == "كلمة السر لحالها لسا بتفتح لوحتك. شغّل «كود من تطبيق».")
+ok("warning: a public address and only a password", looked() is not None)
+ok("warning: none once the code is on", looked(totp={"secret": "A" * 32}) is None)
+ok("warning: none without a public address", looked(url="") is None)
+
+secret = "JBSWY3DPEHPK3PXP" * 2
+looked(keys=PASSKEY)
+ws.P.cache["stale"] = 1
+ws.api_do({"op": "totp.on", "secret": secret, "code": ws.totp(secret, int(time.time() // 30))})
+ok("warning: turning the code on takes it away within 10 seconds", follows(False) and "stale" not in ws.P.cache)
+with ws.locked("watch"):  # held until that pass has ended: the next one would step aside
+    pass
+ws.api_do({"op": "totp.off"})
+ok("warning: turning the code off brings it back within 10 seconds", follows(True))
+with ws.locked("watch"):
+    pass
+
+
+# ---- a change asked from the page is written only if what it was asked with is still in the file
+def ask(cookie, **d):
+    status, data, _ = request("POST", "/api/do", d, cookie=cookie)
+    return status, data
+
+
+def stale(answer):
+    return answer == (403, {"error": str(ws.NOT_YOU)})
+
+
+def fresh(password):
+    set_door()
+    ws.set_password(password)
+    return login(password)[2]
+
+
+changes = (("reset", lambda: cli("web", "reset", answers=["reset-password"] * 2), "reset-password"),
+           ("passwd", lambda: cli("web", "passwd", answers=["passwd-password"] * 2), "passwd-password"),
+           ("signout", lambda: cli("web", "signout"), "page-password"))
+for name, change, after in changes:
+    cookie = fresh("page-password")
+    with meanwhile("check_password", change):
+        answer = ask(cookie, op="password", old="page-password", new="other-password")
+    ok("password op, meanwhile %s: not written" % name, stale(answer) and bool(ws.check_password(after)))
+
+real_parse, real_check = ws.key_parse, ws.key_check
+ws.key_parse, ws.key_check = lambda pub: None, lambda *args: b""
+passkey = {"op": "passkey.add", "id": "A" * 20, "pub": "AAAA", "auth": "AAAA", "name": "Phone"}
+for name, change, _ in changes:
+    cookie = fresh("page-password")
+    with meanwhile("key_check", change):
+        answer = ask(cookie, **passkey)
+    ok("passkey.add, meanwhile %s: not written" % name, stale(answer) and not door().get("keys"))
+    cookie = fresh("page-password")
+    with meanwhile("totp_step", change):
+        answer = ask(cookie, op="totp.on", secret=secret, code=ws.totp(secret, int(time.time() // 30)))
+    ok("totp.on, meanwhile %s: not written" % name, stale(answer) and not door().get("totp"))
+
+cookie = fresh("page-password")
+ok("passkey.add: written when nothing changed", ask(cookie, **passkey)[0] == 200 and door()["keys"][0]["id"] == "A" * 20)
+ok("totp.on: written when nothing changed",
+   ask(cookie, op="totp.on", secret=secret, code=ws.totp(secret, int(time.time() // 30)))[0] == 200 and bool(door().get("totp")))
+with ws.locked("watch"):
+    pass
+ok("password op: written when nothing changed",
+   ask(cookie, op="password", old="page-password", new="other-password")[0] == 200 and bool(ws.check_password("other-password")))
+ws.key_parse, ws.key_check = real_parse, real_check
+
+# ---- a refused sign-in is not a right one: what was counted for the address stays
+fresh("page-password")
+login("wrong-password")
+with meanwhile("check_password", lambda: cli("web", "signout")):
+    ok("refused sign-in: the failure count stays", refused(login("page-password")) and ws.P.fails.get("127.0.0.1", [0])[0] == 1)
+ok("sign-in: the failure count is cleared", login("page-password")[0] == 200 and "127.0.0.1" not in ws.P.fails)
+
+srv.shutdown()
+with contextlib.suppress(OSError):
+    shutil.rmtree(str(tmp))
+print("\n%d failed" % len(failed) if failed else "\nall good")
+sys.exit(1 if failed else 0)

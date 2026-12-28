@@ -1,7 +1,9 @@
 // Build the panel: icons + src/ui -> dist/, then pack.py folds dist/ into the single file ws.py.
+import { spawnSync } from "node:child_process";
 import { build } from "esbuild";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-const at = new URL(".", import.meta.url).pathname, ui = at + "src/ui/", out = at + "dist/", nm = at + "node_modules/";
+import { fileURLToPath } from "node:url";
+const at = fileURLToPath(new URL(".", import.meta.url)), ui = at + "src/ui/", out = at + "dist/", nm = at + "node_modules/";
 rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
 // only the icons that are used: every quoted word that is also an icon's name
 const src = [...readdirSync(ui).filter((f) => /\.jsx?$/.test(f) && f !== "icons.gen.js" && f !== "cm.js").map((f) => ui + f), ...readdirSync(ui + "apps").map((f) => ui + "apps/" + f)].map((f) => readFileSync(f, "utf8")).join("\n");
@@ -20,3 +22,9 @@ copyFileSync(nm + "@fontsource-variable/geist/files/geist-latin-wght-normal.woff
 for (const w of [4, 5, 6]) copyFileSync(`${nm}@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-arabic-${w}00-normal.woff2`, `${out}ar${w}.woff2`);
 const kb = (x) => (Object.values(x.metafile.outputs)[0].bytes / 1024).toFixed(0) + " KB";
 console.log(Object.keys(icons).length + " icons, app.js " + kb(r) + ", code.js " + kb(e));
+
+// Windows calls it "python" or "py", and its "python3" may only be a shortcut to the Store: ask each one.
+const pythons = process.platform === "win32" ? ["python", "py", "python3"] : ["python3", "python"];
+const python = pythons.find((p) => spawnSync(p, ["-c", "import sys; sys.exit(sys.version_info < (3, 8))"]).status === 0);
+if (!python) throw new Error("Python 3.8 or newer is needed. Tried: " + pythons.join(", "));
+process.exitCode = spawnSync(python, [at + "pack.py"], { stdio: "inherit" }).status ?? 1;
