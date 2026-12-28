@@ -28,6 +28,7 @@ import base64
 import concurrent.futures
 import contextlib
 import datetime
+import errno
 import fcntl
 import fnmatch
 import getpass
@@ -3622,6 +3623,9 @@ def run_mcp():
 # ------------------------------------------------------------------- files
 
 MAX_TEXT = 3 * 2 ** 20
+MAX_ZIP = 2 ** 30  # what one "Download as zip" may hold, before it is compressed
+ZIP_MARGIN = 2 ** 29  # room that a zip leaves free in the temp folder
+ZIP_PREFIX = "ws-zip-"
 TRASH = WS_HOME / "trash"
 SKIP_DIRS = {"node_modules", ".git", ".ws-uploads", "vendor", ".next", ".nuxt", "dist", "build", "__pycache__", ".venv", "venv", ".cache", "target"}
 
@@ -3938,15 +3942,68 @@ def fs_grep(path, q):
     return {"hits": hits[:200]}
 
 
-def fs_zip(p, out):
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as z:
-        for d, dirs, files in os.walk(str(p)):
-            dirs[:] = [x for x in dirs if x not in ("node_modules", ".git")]
-            for f in files:
-                full = os.path.join(d, f)
-                if os.path.isfile(full) and not os.path.islink(full):
-                    with contextlib.suppress(OSError, ValueError):
-                        z.write(full, os.path.join(p.name, os.path.relpath(full, str(p))))
+def zip_plan(p):
+    """The files that go into a zip of this folder, as (path, name inside), and their size together."""
+    temp, files, total = os.path.realpath(tempfile.gettempdir()), [], 0
+    for d, dirs, names in os.walk(str(p)):
+        dirs[:] = [x for x in dirs if x not in ("node_modules", ".git")]
+        if os.path.realpath(d) == temp:  # an archive that is being made must not go into one
+            names = [x for x in names if not x.startswith(ZIP_PREFIX)]
+        for f in names:
+            full = os.path.join(d, f)
+            with contextlib.suppress(OSError):
+                st = os.lstat(full)
+                if stat.S_ISREG(st.st_mode):
+                    files.append((full, os.path.join(p.name, os.path.relpath(full, str(p)))))
+                    total += st.st_size
+    return files, total
+
+
+def zip_fits(total):
+    """Refuse before anything is written: the temp folder shares its room with what is live on this server."""
+    mb = (total + (1 << 20) - 1) >> 20
+    if total > MAX_ZIP:
+        raise Err("This folder is %d MB, and a zip download stops at %d MB. Download the folders inside it one by one." % (mb, MAX_ZIP >> 20),
+                  "حجم هالمجلد %d ميجا، والتنزيل المضغوط آخره %d ميجا. نزّل المجلدات اللي جواه واحد واحد." % (mb, MAX_ZIP >> 20))
+    room = max(0, shutil.disk_usage(tempfile.gettempdir()).free - ZIP_MARGIN)
+    if total > room:
+        raise Err("This folder is %d MB, and the temp folder has room for only %d MB." % (mb, room >> 20),
+                  "حجم هالمجلد %d ميجا، ومجلد الملفات المؤقتة ما بوسع غير %d ميجا." % (mb, room >> 20))
+
+
+def fs_zip(files, out):
+    failed = False  # a flag, not the error: a kept error would keep the half-written archive open
+    try:
+        # our own file object: it is closed even when the zip cannot be
+        with open(out, "wb") as f, zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as z:
+            for full, name in files:
+                try:
+                    z.write(full, name)
+                except ValueError:  # a date that a zip cannot hold
+                    pass
+                except OSError as e:  # a file that cannot be read is left out
+                    if e.errno in (errno.ENOSPC, errno.EDQUOT):
+                        failed = True
+                        break
+    except (OSError, ValueError):  # closing a zip that could not be written raises either
+        failed = True
+    if failed:
+        raise Err("Could not write the zip file. The temp folder may be full.", "ما قدرت أكتب الملف المضغوط. يمكن مجلد الملفات المؤقتة مليان.")
+
+
+def fs_pack(p):
+    """A zip of the folder in the temp folder. One at a time, so that each sees the room the last one left."""
+    with locked("zip"):
+        files, total = zip_plan(p)
+        zip_fits(total)
+        fd, tmp = tempfile.mkstemp(prefix=ZIP_PREFIX, suffix=".zip")
+        os.close(fd)
+        try:
+            fs_zip(files, tmp)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+    return tmp
 
 
 # ------------------------------------------------------------------ memory
@@ -5698,10 +5755,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         p = fs_path(q.get("path"))
         if not p.is_dir():
             raise Err("That is not a folder", "هاد مش مجلد")
-        fd, tmp = tempfile.mkstemp(prefix="ws-", suffix=".zip")
-        os.close(fd)
+        if q.get("check"):  # the page asks first, so that it can show a refusal itself
+            zip_fits(zip_plan(p)[1])
+            return self.reply(200, {})
+        tmp = fs_pack(p)
         try:
-            fs_zip(p, tmp)
             self.send_file(Path(tmp), "application/zip", [("Content-Disposition", "attachment; filename*=UTF-8''%s.zip" % urllib.parse.quote(p.name or "files"))], "default-src 'none'")
         finally:
             os.unlink(tmp)
